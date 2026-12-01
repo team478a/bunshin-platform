@@ -23,7 +23,10 @@ import { AiTrainingCard } from './ai-training-card';
 import { AiTrainingDataExportCard } from './ai-training-data-export-card';
 import { AiTrainingEndedCard } from './ai-training-ended-card';
 import { PersonalLearningPilotCard } from './personal-learning-pilot-card';
-import { resolvePersonalLearningPilot } from '../../../../../src/services/personal-learning-pilot-access';
+import {
+  personalLearningPilotEnabled,
+  resolvePersonalLearningPilot,
+} from '../../../../../src/services/personal-learning-pilot-access';
 import { readPersonalLearningProfilePreparation } from '../../../../../src/services/personal-learning-profile-preparation-page';
 import { PersonalLearningProfilePreparationCard } from './personal-learning-profile-preparation-card';
 import {
@@ -246,6 +249,7 @@ export default async function ProgramParticipantPage({
         if (!personalLearningRequestEnabled()) redirect(`/s/${serviceSlug}/training`);
         redirect(`/s/${serviceSlug}/programs/${programEnrollmentId}/learning-request`);
       }
+      if (!personalLearningPilotEnabled()) redirect(`/s/${serviceSlug}/training`);
       let pilotActor;
       try {
         pilotActor = await resolvePersonalLearningPilot(

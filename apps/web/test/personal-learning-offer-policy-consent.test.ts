@@ -254,7 +254,10 @@ describe('invalid offer policy consent boundaries', () => {
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(f.upsert).not.toHaveBeenCalled();
     f.upsert.mockResolvedValueOnce({ textDigest: 'old' });
-    f.upsert.mockImplementationOnce(({ create }) => create);
+    f.upsert.mockImplementationOnce(
+      ({ create }: { create: { consentVersion: string; textDigest: string; consentedAt: Date } }) =>
+        create,
+    );
     const receipt = await recordAiTrainingUsageConsent({ ...scope, textDigest });
     expect(receipt).toMatchObject({
       consentVersion: expect.stringMatching(/^TEXT_[a-f0-9]{64}$/),
