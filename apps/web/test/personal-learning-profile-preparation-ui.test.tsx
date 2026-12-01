@@ -85,7 +85,9 @@ describe('learner Profile preparation UI', () => {
     expect(await submitProfilePreparation('/personal-learning', command, true)).toBe('SAVED');
     const [endpoint, request] = fetcher.mock.calls[0]!;
     expect(endpoint).toBe('/personal-learning');
-    expect(JSON.parse(request.body)).toEqual({ operation: 'INITIALIZE_PROFILE', command });
+    const body: unknown = request.body;
+    if (typeof body !== 'string') throw new Error('expected string request body');
+    expect(JSON.parse(body)).toEqual({ operation: 'INITIALIZE_PROFILE', command });
   });
   it.each([401, 403, 404, 409, 400, 413, 500])(
     'maps %s without showing server details',
