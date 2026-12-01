@@ -67,6 +67,26 @@ describe('learner Profile preparation UI', () => {
     expect(JSON.parse(sentBody)).toEqual(command);
     expect(fetcher.mock.calls[0]?.[1].credentials).toBe('same-origin');
   });
+  it('sends active learners to the live Pilot operation and accepts its save receipt', async () => {
+    const command = profilePreparationCommand(draft, true)!;
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        data: {
+          outcome: 'INITIALIZED',
+          profile: {
+            role: command.role,
+            aiLevel: command.aiLevel,
+            dailyMinutes: command.dailyMinutes,
+          },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    expect(await submitProfilePreparation('/personal-learning', command, true)).toBe('SAVED');
+    const [endpoint, request] = fetcher.mock.calls[0]!;
+    expect(endpoint).toBe('/personal-learning');
+    expect(JSON.parse(request.body)).toEqual({ operation: 'INITIALIZE_PROFILE', command });
+  });
   it.each([401, 403, 404, 409, 400, 413, 500])(
     'maps %s without showing server details',
     async (status) => {

@@ -6267,6 +6267,60 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         repo.record({ ...input, usageKey: input.usageKey.replace('attempt:1', 'attempt:2') }),
       ).rejects.toThrow();
     });
+    it('lets an active fixed Pilot learner initialize their own profile once', async () => {
+      const f = await fixture();
+      await client.serviceProgram.update({
+        where: { id: f.enrollment.serviceProgramId },
+        data: {
+          settings: {
+            moduleKey: 'AI_TRAINING_V1',
+            personalLearningPilot: { enabled: true, enrollmentIds: [f.enrollment.id] },
+            trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+          },
+        },
+      });
+      const pilot = new PrismaPersonalLearningPilotRepository(client, () => now);
+      const command = {
+        operationId: randomUUID(),
+        role: 'OFFICE',
+        aiLevel: 'INTERMEDIATE',
+        dailyMinutes: 10,
+        confirmation: 'CONFIRM_MY_LEARNING_PROFILE',
+        expectedAbsent: true,
+      } as const;
+      expect(await pilot.readiness(f.actor)).toMatchObject({ profileReady: false });
+      await expect(
+        pilot.initializeProfile(
+          { actorUserId: f.owner.id, scope: { ...f.scope, userId: f.owner.id } },
+          command,
+        ),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(await pilot.initializeProfile(f.actor, command)).toMatchObject({
+        outcome: 'INITIALIZED',
+        profile: { role: 'OFFICE', aiLevel: 'INTERMEDIATE', dailyMinutes: 10 },
+      });
+      expect(await pilot.readiness(f.actor)).toMatchObject({ profileReady: true });
+      expect(
+        await pilot.consult({
+          ...f.actor,
+          consultation: { scope: f.scope, text: 'プロンプトを学びたい', answers: [] },
+        }),
+      ).toMatchObject({ status: 'GOAL_CANDIDATE' });
+      expect(await pilot.initializeProfile(f.actor, command)).toMatchObject({
+        outcome: 'ALREADY_INITIALIZED',
+      });
+      await expect(
+        pilot.initializeProfile(f.actor, {
+          ...command,
+          operationId: randomUUID(),
+          aiLevel: 'BEGINNER',
+        }),
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(await client.trainingParticipantProfile.findFirst({ where: f.scope })).toMatchObject({
+        aiLevel: 'INTERMEDIATE',
+        learningGoalKey: null,
+      });
+    });
     it('P1-F restricted pilot bridges an entire saved path with existing answers and fixed feedback', async () => {
       const f = await routerFixture();
       await client.serviceProgram.update({

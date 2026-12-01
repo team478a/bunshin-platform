@@ -12,10 +12,12 @@ export function PersonalLearningProfilePreparationCard({
   serviceSlug,
   enrollmentId,
   initialProfile,
+  active = false,
 }: {
   serviceSlug: string;
   enrollmentId: string;
   initialProfile: PreparedLearningProfile | null;
+  active?: boolean;
 }) {
   const [role, setRole] = useState('');
   const [aiLevel, setAiLevel] = useState('');
@@ -28,21 +30,26 @@ export function PersonalLearningProfilePreparationCard({
   const pending = useRef<ProfilePreparationCommand | null>(null);
   const inFlight = useRef(false);
   const locked = busy || phase !== 'READY';
-  const canSubmit = !!role && !!aiLevel && !!dailyMinutes && confirmed;
+  const canSubmit = !!role && !!aiLevel && !!dailyMinutes && (active || confirmed);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current || !['READY', 'RETRY'].includes(phase)) return;
-    pending.current ??= profilePreparationCommand({ role, aiLevel, dailyMinutes }, confirmed);
+    pending.current ??= profilePreparationCommand(
+      { role, aiLevel, dailyMinutes },
+      active || confirmed,
+    );
     if (!pending.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
-      setPhase(
-        await submitProfilePreparation(
-          `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/enrollments/${encodeURIComponent(enrollmentId)}/personal-learning/profile`,
-          pending.current,
-        ),
+      const endpoint = `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/enrollments/${encodeURIComponent(enrollmentId)}/personal-learning`;
+      const result = await submitProfilePreparation(
+        active ? endpoint : `${endpoint}/profile`,
+        pending.current,
+        active,
       );
+      setPhase(result);
+      if (active && result === 'SAVED') window.location.reload();
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -52,11 +59,22 @@ export function PersonalLearningProfilePreparationCard({
     <section className="service-entry__card training-card">
       <h2>学習を始める前の設定</h2>
       <p>マナベルスタイルでの学習に使う、あなた自身の回答を確認します。</p>
-      <p>学習はまだ始まりません。答えを代わりに作るのではなく、自分でAIを使うための研修です。</p>
+      {!active && (
+        <p>学習はまだ始まりません。答えを代わりに作るのではなく、自分でAIを使うための研修です。</p>
+      )}
       {phase === 'SAVED' ? (
-        <p className="notice" role="status">
-          学習設定は保存済みです。開始の案内をお待ちください。この画面では変更しません。
-        </p>
+        active ? (
+          <a
+            className="button button--primary button--full"
+            href={`/s/${encodeURIComponent(serviceSlug)}/programs/${encodeURIComponent(enrollmentId)}`}
+          >
+            学習を始める
+          </a>
+        ) : (
+          <p className="notice" role="status">
+            学習設定は保存済みです。開始の案内をお待ちください。この画面では変更しません。
+          </p>
+        )
       ) : (
         <form className="form-stack" onSubmit={(event) => void save(event)}>
           <fieldset className="form-stack" disabled={locked}>
@@ -103,17 +121,23 @@ export function PersonalLearningProfilePreparationCard({
                 <option value="15">15分</option>
               </select>
             </label>
-            <p>分からない項目は選ばず、運営者へ確認してください。未回答を初心者とは扱いません。</p>
-            <label className="field">
-              <span>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />{' '}
-                自分自身の回答として、この内容を保存します
-              </span>
-            </label>
+            {!active && (
+              <>
+                <p>
+                  分からない項目は選ばず、運営者へ確認してください。未回答を初心者とは扱いません。
+                </p>
+                <label className="field">
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(event) => setConfirmed(event.target.checked)}
+                    />{' '}
+                    自分自身の回答として、この内容を保存します
+                  </span>
+                </label>
+              </>
+            )}
           </fieldset>
           {phase === 'RETRY' ? (
             <p className="notice" role="status">
