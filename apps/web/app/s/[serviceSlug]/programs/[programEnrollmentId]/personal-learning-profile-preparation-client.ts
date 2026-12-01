@@ -33,6 +33,7 @@ export function profilePreparationCommand(
 export async function submitProfilePreparation(
   endpoint: string,
   command: ProfilePreparationCommand,
+  active = false,
 ): Promise<'SAVED' | 'RETRY' | 'CLOSED' | 'CONFLICT'> {
   try {
     const response = await fetch(endpoint, {
@@ -40,7 +41,7 @@ export async function submitProfilePreparation(
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(command),
+      body: JSON.stringify(active ? { operation: 'INITIALIZE_PROFILE', command } : command),
     });
     if ([401, 403, 404].includes(response.status)) return 'CLOSED';
     if (response.status === 409 || response.status === 400 || response.status === 413)

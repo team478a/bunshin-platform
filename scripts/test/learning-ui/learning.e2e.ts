@@ -227,6 +227,43 @@ async function mockLearning(
   return counts;
 }
 
+test('first-time fixed Pilot learner saves their own profile and reaches learning', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const profile = { role: 'OFFICE', aiLevel: 'INTERMEDIATE', dailyMinutes: 10 };
+  let profileReady = false;
+  let submitted: unknown;
+  await browser.route('**/api/services/**/personal-learning', async (route) => {
+    if (route.request.method === 'POST') {
+      submitted = JSON.parse(route.request.postData ?? 'null');
+      profileReady = true;
+      await route.fulfill({ json: { data: { outcome: 'INITIALIZED', profile } } });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        data: {
+          state: { goals: [], plans: [] },
+          assignment: null,
+          readiness: { profileReady, approvalReady: true },
+        },
+      },
+    });
+  });
+
+  await app.open('/');
+  const save = screen.getByRole('button', '確認して保存する');
+  await expect(save).toBeDisabled();
+  await screen.getByLabel('主な仕事の種類').selectOption({ value: profile.role });
+  await screen.getByLabel('今のAI利用経験').selectOption({ value: profile.aiLevel });
+  await screen.getByLabel('1回の学習に使いたい時間').selectOption({ value: '10' });
+  await save.tap();
+  await expect(screen.getByRole('heading', '今日は何を学びたいですか？')).toBeVisible();
+  expect(submitted).toMatchObject({ operation: 'INITIALIZE_PROFILE', command: profile });
+});
+
 test('learner reads steps, answers, sees async assessment and proceeds to next practice', async ({
   app,
   screen,

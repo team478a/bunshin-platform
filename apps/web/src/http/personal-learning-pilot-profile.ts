@@ -9,7 +9,7 @@ import { requestIdFromHeader } from '@bunshin/observability';
 import { currentUserProvider } from '../auth/current-user';
 import { requireSameOrigin } from '../auth/request-security';
 import { resolveMemberServiceContext } from '../services/public-service';
-const command = z
+export const pilotProfileCommand = z
   .object({
     operationId: z.uuid(),
     role: z.enum(['SALES', 'OFFICE', 'MANAGER', 'OTHER']),
@@ -91,7 +91,7 @@ export async function personalLearningPilotProfileResponse(
     } catch {
       throw new ApplicationError('VALIDATION_ERROR', 'valid JSON required');
     }
-    const parsed = command.safeParse(json);
+    const parsed = pilotProfileCommand.safeParse(json);
     if (!parsed.success)
       throw new ApplicationError('VALIDATION_ERROR', 'explicit profile confirmation required');
     recheckPersonalLearningPreparationAccess('PERSONAL_LEARNING_PROFILE_PREPARATION', authority);

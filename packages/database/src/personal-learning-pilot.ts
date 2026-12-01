@@ -16,6 +16,11 @@ import {
 } from '@bunshin/capability-training';
 import { PrismaPersonalLearningPersistenceRepository } from './personal-learning-persistence';
 import { PrismaPersonalLearningRouterBridge } from './personal-learning-router';
+import {
+  initializeTrainingPilotProfile,
+  validatePersonalLearningPilotProfileCommand,
+  type PersonalLearningPilotProfileCommand,
+} from './personal-learning-pilot-profile';
 import { requirePersonalLearningPilotSeat } from './personal-learning-pilot-seat';
 
 type Tx = Prisma.TransactionClient;
@@ -114,6 +119,13 @@ export class PrismaPersonalLearningPilotRepository extends PrismaPersonalLearnin
       return result;
     });
   }
+  initializeProfile(input: PersonalLearningActor, command: PersonalLearningPilotProfileCommand) {
+    const confirmed = validatePersonalLearningPilotProfileCommand(command);
+    return this.authorized(input, true, (tx, now) =>
+      initializeTrainingPilotProfile(tx, input.scope, confirmed, now),
+    );
+  }
+
   readiness(input: PersonalLearningActor) {
     return this.authorized(input, true, async (tx) => ({
       profileReady: !!(await tx.trainingParticipantProfile.findFirst({

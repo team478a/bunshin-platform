@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ApplicationError } from '@bunshin/shared';
-import type { PersonalLearningPreparationAuthority } from '@bunshin/application';
+import type {
+  PersonalLearningActor,
+  PersonalLearningPreparationAuthority,
+} from '@bunshin/application';
 import { requirePersonalLearningPreparationAuthority } from './personal-learning-preparation-authority';
 import { requirePersonalLearningPilotSeat } from './personal-learning-pilot-seat';
 import {
@@ -193,83 +196,97 @@ export class PrismaPersonalLearningPilotProfileRepository {
   initialize(s: PersonalLearningPilotProfileScope, command: PersonalLearningPilotProfileCommand) {
     const c = validatePersonalLearningPilotProfileCommand(command);
     return this.authorized(s, true, async (tx, membershipId, now) => {
-      const scope = {
-        workspaceId: s.workspaceId,
-        groupId: s.groupId,
-        programEnrollmentId: s.programEnrollmentId,
-        groupMembershipId: membershipId,
-        userId: s.actorUserId,
-      };
-      const fingerprint = createHash('sha256')
-        .update(JSON.stringify({ scope, command: c }))
-        .digest('hex');
-      const key = `PERSONAL_LEARNING_PILOT_PROFILE_INIT_${c.operationId}`;
-      const prior = await tx.programActionEvent.findUnique({
-        where: {
-          workspaceId_groupId_idempotencyKey: {
-            workspaceId: s.workspaceId,
-            groupId: s.groupId,
-            idempotencyKey: key,
-          },
-        },
-      });
-      const profile = await tx.trainingParticipantProfile.findFirst({ where: scope, select });
-      if (prior) {
-        const metadata = prior.metadata as { fingerprint?: string };
-        if (
-          prior.programEnrollmentId !== s.programEnrollmentId ||
-          prior.actorUserId !== s.actorUserId ||
-          prior.eventType !== eventType ||
-          prior.sourceResourceType !== 'TRAINING_PARTICIPANT_PROFILE' ||
-          !profile ||
-          prior.sourceResourceId !== profile.id ||
-          metadata.fingerprint !== fingerprint ||
-          profile.role !== c.role ||
-          profile.aiLevel !== c.aiLevel ||
-          profile.dailyMinutes !== c.dailyMinutes
-        )
-          conflict();
-        return { outcome: 'ALREADY_INITIALIZED' as const, profile };
-      }
-      // Enrollment-level unique is the absence CAS; never upsert over another profile/scope.
-      if (
-        await tx.trainingParticipantProfile.count({
-          where: { programEnrollmentId: s.programEnrollmentId },
-        })
-      )
-        conflict();
-      const created = await tx.trainingParticipantProfile.create({
-        data: {
-          ...scope,
-          role: c.role,
-          aiLevel: c.aiLevel,
-          dailyMinutes: c.dailyMinutes,
-          learningGoalKey: null,
-          assessmentVersion: AI_TRAINING_LEARNING_CATALOG_VERSION,
-          updatedByUserId: s.actorUserId,
-        },
-        select,
-      });
-      await tx.programActionEvent.create({
-        data: {
+      return initializeTrainingPilotProfile(
+        tx,
+        {
           workspaceId: s.workspaceId,
           groupId: s.groupId,
           programEnrollmentId: s.programEnrollmentId,
-          actorUserId: s.actorUserId,
-          eventType,
-          sourceResourceType: 'TRAINING_PARTICIPANT_PROFILE',
-          sourceResourceId: created.id,
-          idempotencyKey: key,
-          schemaVersion: 1,
-          metadata: {
-            contractVersion: 'PERSONAL_LEARNING_PILOT_PROFILE_V1',
-            fingerprint,
-            confirmation: c.confirmation,
-          },
-          occurredAt: now,
+          groupMembershipId: membershipId,
+          userId: s.actorUserId,
         },
-      });
-      return { outcome: 'INITIALIZED' as const, profile: created };
+        c,
+        now,
+      );
     });
   }
+}
+
+// Both callers run under the enrollment lock and check their own Program access.
+export async function initializeTrainingPilotProfile(
+  tx: Prisma.TransactionClient,
+  scope: PersonalLearningActor['scope'],
+  c: PersonalLearningPilotProfileCommand,
+  now: Date,
+) {
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify({ scope, command: c }))
+    .digest('hex');
+  const key = `PERSONAL_LEARNING_PILOT_PROFILE_INIT_${c.operationId}`;
+  const prior = await tx.programActionEvent.findUnique({
+    where: {
+      workspaceId_groupId_idempotencyKey: {
+        workspaceId: scope.workspaceId,
+        groupId: scope.groupId,
+        idempotencyKey: key,
+      },
+    },
+  });
+  const profile = await tx.trainingParticipantProfile.findFirst({ where: scope, select });
+  if (prior) {
+    const metadata = prior.metadata as { fingerprint?: string };
+    if (
+      prior.programEnrollmentId !== scope.programEnrollmentId ||
+      prior.actorUserId !== scope.userId ||
+      prior.eventType !== eventType ||
+      prior.sourceResourceType !== 'TRAINING_PARTICIPANT_PROFILE' ||
+      !profile ||
+      prior.sourceResourceId !== profile.id ||
+      metadata.fingerprint !== fingerprint ||
+      profile.role !== c.role ||
+      profile.aiLevel !== c.aiLevel ||
+      profile.dailyMinutes !== c.dailyMinutes
+    )
+      conflict();
+    return { outcome: 'ALREADY_INITIALIZED' as const, profile };
+  }
+  // Enrollment-level unique is the absence CAS; never upsert over another profile/scope.
+  if (
+    await tx.trainingParticipantProfile.count({
+      where: { programEnrollmentId: scope.programEnrollmentId },
+    })
+  )
+    conflict();
+  const created = await tx.trainingParticipantProfile.create({
+    data: {
+      ...scope,
+      role: c.role,
+      aiLevel: c.aiLevel,
+      dailyMinutes: c.dailyMinutes,
+      learningGoalKey: null,
+      assessmentVersion: AI_TRAINING_LEARNING_CATALOG_VERSION,
+      updatedByUserId: scope.userId,
+    },
+    select,
+  });
+  await tx.programActionEvent.create({
+    data: {
+      workspaceId: scope.workspaceId,
+      groupId: scope.groupId,
+      programEnrollmentId: scope.programEnrollmentId,
+      actorUserId: scope.userId,
+      eventType,
+      sourceResourceType: 'TRAINING_PARTICIPANT_PROFILE',
+      sourceResourceId: created.id,
+      idempotencyKey: key,
+      schemaVersion: 1,
+      metadata: {
+        contractVersion: 'PERSONAL_LEARNING_PILOT_PROFILE_V1',
+        fingerprint,
+        confirmation: c.confirmation,
+      },
+      occurredAt: now,
+    },
+  });
+  return { outcome: 'INITIALIZED' as const, profile: created };
 }

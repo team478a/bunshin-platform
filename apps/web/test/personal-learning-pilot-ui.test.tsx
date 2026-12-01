@@ -170,7 +170,9 @@ describe('Personal Learning pilot presentation', () => {
         }}
       />,
     );
-    expect(html).toContain('学習設定を準備中');
+    expect(html).toContain('今のAI利用経験');
+    expect(html).toContain('1回の学習に使いたい時間');
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>確認して保存する<\/button>/);
     expect(html).not.toContain('textarea');
   });
   it('restores Plan completion from a version-scoped Router audit, without repeating the last Mission', () => {

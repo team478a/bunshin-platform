@@ -16,6 +16,7 @@ import {
   dynamicPersonalLearningPracticeTitle,
   personalLearningLineMenuStatus,
 } from '../services/personal-learning-line-rich-menu';
+import { pilotProfileCommand } from './personal-learning-pilot-profile';
 const logger = createLogger();
 
 const consultation = z
@@ -43,6 +44,7 @@ const consultation = z
     })),
   }));
 const body = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('INITIALIZE_PROFILE'), command: pilotProfileCommand }).strict(),
   z
     .object({
       operation: z.literal('PRACTICE'),
@@ -170,6 +172,17 @@ export async function personalLearningPilotResponse(
       });
     }
     const value = body.parse(await request.json());
+    if (value.operation === 'INITIALIZE_PROFILE') {
+      const { outcome, profile } = await repository.initializeProfile(input, value.command);
+      return respond({
+        outcome,
+        profile: {
+          role: profile.role,
+          aiLevel: profile.aiLevel,
+          dailyMinutes: profile.dailyMinutes,
+        },
+      });
+    }
     const readiness = await repository.readiness(input);
     if (!readiness.profileReady && value.operation !== 'CONSULT')
       throw new ApplicationError('CONFLICT', 'pilot profile preparation required');

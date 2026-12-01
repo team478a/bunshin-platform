@@ -46,6 +46,8 @@ export function personalLearningRouterMessage(status: string, reason?: string) {
     )[status] ?? '学習状態を確認できませんでした。'
   );
 }
+import { PersonalLearningProfilePreparationCard } from './personal-learning-profile-preparation-card';
+
 export type PersonalLearningPilotSnapshot = {
   learningFocus?: PersonalLearningFocus | null;
   practice?: GuidedPracticeView;
@@ -75,12 +77,10 @@ export function PersonalLearningPilotCard({
   serviceSlug,
   enrollmentId,
   initialSnapshot,
-  plainLanguage = false,
 }: {
   serviceSlug: string;
   enrollmentId: string;
   initialSnapshot?: PersonalLearningPilotSnapshot;
-  plainLanguage?: boolean;
 }) {
   const base = `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/enrollments/${encodeURIComponent(enrollmentId)}`;
   const [snapshot, setSnapshot] = useState<PersonalLearningPilotSnapshot | null>(
@@ -388,11 +388,12 @@ export function PersonalLearningPilotCard({
         </button>
       ) : null}
       {snapshot && !snapshot.readiness.profileReady ? (
-        <p className="notice" role="status">
-          {plainLanguage
-            ? '学習の準備を進めています。まだ答えていないことを、できないこととして判断しません。'
-            : 'Pilotの学習設定を準備中です。運営者へ確認してください。未回答の経験を初心者とは扱いません。'}
-        </p>
+        <PersonalLearningProfilePreparationCard
+          serviceSlug={serviceSlug}
+          enrollmentId={enrollmentId}
+          initialProfile={null}
+          active
+        />
       ) : null}
       {snapshot?.readiness.profileReady && snapshot.assignment && !planCompleted ? (
         <section className="service-entry__card training-card" aria-labelledby="personal-line-menu">

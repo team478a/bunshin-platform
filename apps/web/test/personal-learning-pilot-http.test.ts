@@ -21,6 +21,7 @@ const f = vi.hoisted(() => ({
   feedback: vi.fn(),
   assignment: vi.fn(),
   readiness: vi.fn(),
+  initializeProfile: vi.fn(),
   save: vi.fn(),
   storedGoal: vi.fn(),
   practice: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('@bunshin/database', () => ({
     currentAssignment = f.assignment;
     feedback = f.feedback;
     readiness = f.readiness;
+    initializeProfile = f.initializeProfile;
     savePlan = f.save;
   },
   PrismaPersonalLearningPilotRouter: class {
@@ -109,6 +111,46 @@ describe('Personal Learning pilot HTTP composition', () => {
     f.consult.mockImplementation((input: { consultation: LearningConsultationRequest }) =>
       Promise.resolve(consultAiTrainingLearning(consultationContext(), input.consultation)),
     );
+  });
+  const profileCommand = {
+    operationId: idempotencyKey,
+    role: 'OFFICE',
+    aiLevel: 'INTERMEDIATE',
+    dailyMinutes: 10,
+    confirmation: 'CONFIRM_MY_LEARNING_PROFILE',
+    expectedAbsent: true,
+  };
+  it('lets an eligible learner initialize an explicit profile before profile readiness', async () => {
+    const profile = { role: 'OFFICE', aiLevel: 'INTERMEDIATE', dailyMinutes: 10 };
+    f.initializeProfile.mockResolvedValue({
+      outcome: 'INITIALIZED',
+      profile: { ...profile, id: 'private-id', updatedByUserId: scope.userId },
+    });
+    const result = await call({ operation: 'INITIALIZE_PROFILE', command: profileCommand });
+    expect(result.status).toBe(200);
+    expect((await result.json()).data).toEqual({ outcome: 'INITIALIZED', profile });
+    expect(f.initializeProfile).toHaveBeenCalledWith(
+      { scope, actorUserId: scope.userId },
+      profileCommand,
+    );
+    expect(f.readiness).not.toHaveBeenCalled();
+  });
+  it('rejects incomplete answers and denies access before attempting profile writes', async () => {
+    const incomplete = await call({
+      operation: 'INITIALIZE_PROFILE',
+      command: { ...profileCommand, aiLevel: '' },
+    });
+    expect(incomplete.status).toBe(400);
+    f.access.mockRejectedValue(new ApplicationError('NOT_FOUND', 'training unavailable'));
+    const unauthorized = await call({ operation: 'INITIALIZE_PROFILE', command: profileCommand });
+    expect(unauthorized.status).toBe(404);
+    expect(f.initializeProfile).not.toHaveBeenCalled();
+  });
+  it('keeps the profile operation out of dynamic learning', async () => {
+    f.dynamicPracticeTitle.mockResolvedValue(null);
+    const result = await call({ operation: 'INITIALIZE_PROFILE', command: profileCommand });
+    expect(result.status).toBe(404);
+    expect(f.initializeProfile).not.toHaveBeenCalled();
   });
   it('reads durable state without bridge or writes', async () => {
     const result = await call();
