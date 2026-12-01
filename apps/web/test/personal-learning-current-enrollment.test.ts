@@ -56,7 +56,7 @@ function store(options: { seat?: boolean; settings?: unknown } = {}) {
 }
 
 describe('current Personal Learning enrollment recovery', () => {
-  it('returns a same-scope active dynamic enrollment with an internal seat', async () => {
+  it('returns a same-scope active dynamic enrollment with a live seat', async () => {
     const { db, findEnrollments } = store();
     await expect(
       resolveCurrentPersonalLearningEnrollment(db, {
@@ -97,7 +97,7 @@ describe('current Personal Learning enrollment recovery', () => {
     expect(canContinue).toHaveBeenCalledExactlyOnceWith(replacement);
   });
 
-  it('does not redirect without a current internal seat', async () => {
+  it('does not redirect without a current seat', async () => {
     await expect(
       resolveCurrentPersonalLearningEnrollment(store({ seat: false }).db, {
         workspaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

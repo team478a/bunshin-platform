@@ -4,8 +4,14 @@ import {
   AI_TRAINING_V1_MODULE_KEY,
   isPersonalLearningPilotProgram,
   personalLearningMode,
+  personalLearningPilotAllows,
+  personalLearningDynamicProgramAllows,
   personalLearningOfferPolicy,
 } from '@bunshin/capability-training';
+import {
+  personalLearningPilotEnabled,
+  personalLearningRequestEnabled,
+} from './personal-learning-runtime-flags';
 import { ApplicationError } from '@bunshin/shared';
 import {
   AI_TRAINING_AI_CONSENT_TEXT,
@@ -40,6 +46,24 @@ function aiTrainingConsentIdentity(offerPolicy: Parameters<typeof aiTrainingCons
   };
 }
 
+function consentTextVersion(identity: { consentVersion: string; textDigest: string }) {
+  return `TEXT_${aiTrainingConsentTextDigest(`${identity.consentVersion}: ${identity.textDigest}`)}`;
+}
+
+function hasEligibleSeat(role: string, seat: { kind: string; cohort: string }) {
+  return (
+    (seat.kind === 'INTERNAL' && seat.cohort === 'INTERNAL') ||
+    (role === 'PARTICIPANT' && seat.kind === 'EXTERNAL')
+  );
+}
+
+function programAvailable(settings: unknown, enrollmentId: string) {
+  return personalLearningMode(settings) === 'DYNAMIC_V1'
+    ? personalLearningRequestEnabled() &&
+        personalLearningDynamicProgramAllows(settings, enrollmentId)
+    : personalLearningPilotEnabled() && personalLearningPilotAllows(settings, enrollmentId);
+}
+
 export async function readAiTrainingParticipation(serviceSlug: string, userId: string) {
   const service = await resolveMemberServiceContext(serviceSlug, userId);
   const db = await import('@bunshin/database');
@@ -51,7 +75,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
       status: 'ACTIVE',
       serviceRole: { in: ['PARTICIPANT', 'SERVICE_OWNER'] },
     },
-    select: { id: true },
+    select: { id: true, serviceRole: true },
   });
   if (!membership) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
 
@@ -99,17 +123,16 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
             groupId: service.serviceId,
             serviceProgramId: { in: activePilotPrograms.map(({ id }) => id) },
             programEnrollmentId: { in: enrollmentIds },
-            kind: 'INTERNAL',
-            cohort: 'INTERNAL',
             revokedAt: null,
           },
-          select: { serviceProgramId: true, programEnrollmentId: true },
+          select: { serviceProgramId: true, programEnrollmentId: true, kind: true, cohort: true },
         }),
         db.prisma.aiTrainingUsageConsent.findMany({
           where: {
             workspaceId: service.workspaceId,
             groupId: service.serviceId,
             userId,
+            groupMembershipId: membership.id,
             programEnrollmentId: { in: enrollmentIds },
           },
           select: {
@@ -124,7 +147,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
 
   const now = new Date();
   const availableEnrollments = enrollments.filter(
-    ({ startsAt, endsAt }) => (!startsAt || startsAt <= now) && (!endsAt || endsAt > now),
+    ({ startsAt, endsAt }) => startsAt !== null && startsAt <= now && (!endsAt || endsAt > now),
   );
   const rows = availableEnrollments.map((enrollment) => {
     const program = activePilotPrograms.find(({ id }) => id === enrollment.serviceProgramId)!;
@@ -132,16 +155,20 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
     const consentIdentity = aiTrainingConsentIdentity(offerPolicy);
     const hasInternalSeat = seats.some(
-      (seat) => seat.serviceProgramId === program.id && seat.programEnrollmentId === enrollment.id,
+      (seat) =>
+        seat.serviceProgramId === program.id &&
+        seat.programEnrollmentId === enrollment.id &&
+        hasEligibleSeat(membership.serviceRole, seat),
     );
     const consent = consents.find(
       ({ programEnrollmentId, consentVersion, textDigest }) =>
         programEnrollmentId === enrollment.id &&
-        consentVersion === consentIdentity.consentVersion &&
+        (consentVersion === consentIdentity.consentVersion ||
+          consentVersion === consentTextVersion(consentIdentity)) &&
         textDigest === consentIdentity.textDigest,
     );
     const state = resolveAiTrainingParticipationState({
-      hasProgram: true,
+      hasProgram: programAvailable(program.settings, enrollment.id),
       hasEnrollment: true,
       hasInternalSeat,
       hasCurrentConsent: Boolean(consent),
@@ -153,12 +180,15 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
       isDynamicLearning: personalLearningMode(program.settings) === 'DYNAMIC_V1',
       state,
       consentedAt: state === 'READY' ? (consent?.consentedAt.toISOString() ?? null) : null,
+      consentTextDigest: state === 'CONSENT_REQUIRED' ? consentIdentity.textDigest : null,
       consentText: state === 'CONSENT_REQUIRED' ? consentPolicy.text : null,
     };
   });
 
   const state = resolveAiTrainingParticipationState({
-    hasProgram: activePilotPrograms.length > 0,
+    hasProgram: availableEnrollments.length
+      ? rows.some(({ state: rowState }) => rowState !== 'PROGRAM_WAITING')
+      : activePilotPrograms.length > 0,
     hasEnrollment: availableEnrollments.length > 0,
     hasInternalSeat: rows.some(({ state: enrollmentState }) =>
       ['CONSENT_REQUIRED', 'READY'].includes(enrollmentState),
@@ -177,6 +207,7 @@ export async function recordAiTrainingUsageConsent(input: {
   serviceSlug: string;
   userId: string;
   enrollmentId: string;
+  textDigest: string;
 }) {
   const service = await resolveMemberServiceContext(input.serviceSlug, input.userId);
   const db = await import('@bunshin/database');
@@ -190,7 +221,7 @@ export async function recordAiTrainingUsageConsent(input: {
         status: 'ACTIVE',
         serviceRole: { in: ['PARTICIPANT', 'SERVICE_OWNER'] },
       },
-      select: { id: true },
+      select: { id: true, serviceRole: true },
     });
     if (!membership) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
     const enrollment = await tx.programEnrollment.findFirst({
@@ -219,42 +250,48 @@ export async function recordAiTrainingUsageConsent(input: {
       throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
     const offerPolicy = personalLearningOfferPolicy(program.settings);
     if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
-    const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
+    const identity = aiTrainingConsentIdentity(offerPolicy);
+    if (input.textDigest !== identity.textDigest)
+      throw new ApplicationError('CONFLICT', 'training consent text changed');
     const seat = await tx.personalLearningPilotSeat.findFirst({
       where: {
         workspaceId: service.workspaceId,
         groupId: service.serviceId,
         serviceProgramId: enrollment.serviceProgramId,
         programEnrollmentId: enrollment.id,
-        kind: 'INTERNAL',
-        cohort: 'INTERNAL',
         revokedAt: null,
       },
-      select: { id: true },
+      select: { kind: true, cohort: true },
     });
-    if (!seat) throw new ApplicationError('CONFLICT', 'internal training seat required');
-    return tx.aiTrainingUsageConsent.upsert({
-      where: {
-        workspaceId_groupId_programEnrollmentId_consentVersion: {
+    if (!seat || !hasEligibleSeat(membership.serviceRole, seat))
+      throw new ApplicationError('CONFLICT', 'training seat required');
+    const save = (consentVersion: string) =>
+      tx.aiTrainingUsageConsent.upsert({
+        where: {
+          workspaceId_groupId_programEnrollmentId_consentVersion: {
+            workspaceId: service.workspaceId,
+            groupId: service.serviceId,
+            programEnrollmentId: enrollment.id,
+            consentVersion,
+          },
+        },
+        create: {
           workspaceId: service.workspaceId,
           groupId: service.serviceId,
           programEnrollmentId: enrollment.id,
-          consentVersion: consentPolicy.version,
+          groupMembershipId: membership.id,
+          userId: input.userId,
+          consentVersion,
+          textDigest: identity.textDigest,
+          consentedAt: now,
         },
-      },
-      create: {
-        workspaceId: service.workspaceId,
-        groupId: service.serviceId,
-        programEnrollmentId: enrollment.id,
-        groupMembershipId: membership.id,
-        userId: input.userId,
-        consentVersion: consentPolicy.version,
-        textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
-        consentedAt: now,
-      },
-      update: {},
-      select: { consentedAt: true, consentVersion: true },
-    });
+        update: {},
+        select: { consentedAt: true, consentVersion: true, textDigest: true },
+      });
+    const receipt = await save(identity.consentVersion);
+    return receipt.textDigest === identity.textDigest
+      ? receipt
+      : save(consentTextVersion(identity));
   });
 }
 
@@ -286,7 +323,7 @@ export async function requireAiTrainingUsageConsent(input: {
         userId: input.userId,
         status: 'ACTIVE',
       },
-      select: { id: true },
+      select: { id: true, serviceRole: true },
     }),
     db.prisma.serviceProgram.findFirst({
       where: {
@@ -303,20 +340,19 @@ export async function requireAiTrainingUsageConsent(input: {
     throw new ApplicationError('NOT_FOUND', 'AI training consent required');
   const offerPolicy = personalLearningOfferPolicy(program.settings);
   if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'AI training consent required');
-  const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
+  const identity = aiTrainingConsentIdentity(offerPolicy);
   const seat = await db.prisma.personalLearningPilotSeat.findFirst({
     where: {
       workspaceId: input.workspaceId,
       groupId: input.groupId,
       serviceProgramId: enrollment.serviceProgramId,
       programEnrollmentId: input.enrollmentId,
-      kind: 'INTERNAL',
-      cohort: 'INTERNAL',
       revokedAt: null,
     },
-    select: { id: true },
+    select: { kind: true, cohort: true },
   });
-  if (!seat) throw new ApplicationError('NOT_FOUND', 'AI training consent required');
+  if (!seat || !hasEligibleSeat(membership.serviceRole, seat))
+    throw new ApplicationError('NOT_FOUND', 'AI training consent required');
   const consent = await db.prisma.aiTrainingUsageConsent.findFirst({
     where: {
       workspaceId: input.workspaceId,
@@ -324,8 +360,8 @@ export async function requireAiTrainingUsageConsent(input: {
       programEnrollmentId: input.enrollmentId,
       groupMembershipId: membership.id,
       userId: input.userId,
-      consentVersion: consentPolicy.version,
-      textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
+      consentVersion: { in: [identity.consentVersion, consentTextVersion(identity)] },
+      textDigest: identity.textDigest,
     },
     select: { id: true },
   });

@@ -49,21 +49,8 @@ export class PrismaPersonalLearningRequestRepository
     if (!member || !program)
       throw new ApplicationError('NOT_FOUND', 'learning request unavailable');
     await requireTrainingLearnerRole(tx, s, member.serviceRole);
-    if (isPersonalLearningPilotProgram(program.settings) && member.serviceRole === 'PARTICIPANT') {
+    if (isPersonalLearningPilotProgram(program.settings) && member.serviceRole === 'PARTICIPANT')
       await requirePersonalLearningPilotSeat(tx, s, true);
-      const externalSeat = await tx.personalLearningPilotSeat.findFirst({
-        where: {
-          workspaceId: s.workspaceId,
-          groupId: s.groupId,
-          serviceProgramId: program.id,
-          programEnrollmentId: s.programEnrollmentId,
-          kind: 'EXTERNAL',
-          revokedAt: null,
-        },
-        select: { id: true },
-      });
-      if (!externalSeat) throw new ApplicationError('NOT_FOUND', 'learning request unavailable');
-    }
   }
   readRequest(input: PersonalLearningActor) {
     return this.authorized(input, true, async (tx) => {

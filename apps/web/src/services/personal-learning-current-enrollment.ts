@@ -52,10 +52,7 @@ export async function resolveCurrentPersonalLearningEnrollment(
       serviceProgramId: { in: programs.map(({ id }) => id) },
       id: { not: input.currentEnrollmentId },
       status: 'ACTIVE',
-      AND: [
-        { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-        { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
-      ],
+      AND: [{ startsAt: { lte: now } }, { OR: [{ endsAt: null }, { endsAt: { gt: now } }] }],
     },
     select: { id: true, serviceProgramId: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -72,8 +69,6 @@ export async function resolveCurrentPersonalLearningEnrollment(
     where: {
       ...scope,
       programEnrollmentId: { in: eligible.map(({ id }) => id) },
-      kind: 'INTERNAL',
-      cohort: 'INTERNAL',
       revokedAt: null,
     },
     select: { programEnrollmentId: true },

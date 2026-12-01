@@ -102,6 +102,60 @@ export default async function ProgramParticipantPage({
   const isDynamicLearning = personalLearningMode(program.settings) === 'DYNAMIC_V1';
 
   if (moduleKey === AI_TRAINING_V1_MODULE_KEY) {
+    const now = new Date();
+    const periodEnded =
+      enrollment.status === 'ACTIVE' && enrollment.endsAt && enrollment.endsAt <= now;
+    if (enrollment.status !== 'ACTIVE' || periodEnded) {
+      const displayStatus = enrollment.status === 'ACTIVE' ? 'EXPIRED' : enrollment.status;
+      const retention = await db.prisma.trainingDataRetentionState.findFirst({
+        where: {
+          workspaceId: service.workspaceId,
+          groupId: service.serviceId,
+          programEnrollmentId,
+        },
+        select: { endedAt: true },
+      });
+      const endedAt =
+        (periodEnded ? enrollment.endsAt : retention?.endedAt) ??
+        (displayStatus === 'EXPIRED' && enrollment.endsAt && enrollment.endsAt <= now
+          ? enrollment.endsAt
+          : null);
+      return (
+        <PublicShell showPlatformBrand={false}>
+          <main
+            className={`service-entry resale-action-page training-page ${design.frame}`}
+            style={style}
+          >
+            <AiTrainingEndedCard
+              serviceSlug={serviceSlug}
+              programEnrollmentId={programEnrollmentId}
+              programName={learnerTrainingProgramCopy(serviceSlug, program.displayName).name}
+              status={displayStatus}
+              endedAt={endedAt}
+            />
+          </main>
+        </PublicShell>
+      );
+    }
+    if (!enrollment.startsAt || enrollment.startsAt > now) {
+      return (
+        <PublicShell showPlatformBrand={false}>
+          <main
+            className={`service-entry resale-action-page training-page ${design.frame}`}
+            style={style}
+          >
+            <header className="service-entry__header">
+              <h1>AI研修の開始前です</h1>
+            </header>
+            <section className="settings-card">
+              <p>受講開始後に、今日の課題と回答提出をご利用いただけます。</p>
+              <a href={`/s/${serviceSlug}/programs`}>プログラム一覧へ戻る</a>
+            </section>
+          </main>
+        </PublicShell>
+      );
+    }
+    let trainingState;
     if (isPersonalLearningPilotProgram(program.settings)) {
       if (!isDynamicLearning) {
         const currentEnrollmentId = await resolveCurrentPersonalLearningEnrollment(
@@ -188,7 +242,8 @@ export default async function ProgramParticipantPage({
           redirect(`/s/${serviceSlug}/training`);
         throw error;
       }
-      if (personalLearningMode(program.settings) === 'DYNAMIC_V1') {
+      if (isDynamicLearning) {
+        if (!personalLearningRequestEnabled()) redirect(`/s/${serviceSlug}/training`);
         redirect(`/s/${serviceSlug}/programs/${programEnrollmentId}/learning-request`);
       }
       let pilotActor;
@@ -234,60 +289,6 @@ export default async function ProgramParticipantPage({
         </PublicShell>
       );
     }
-    const now = new Date();
-    const periodEnded =
-      enrollment.status === 'ACTIVE' && enrollment.endsAt && enrollment.endsAt <= now;
-    if (enrollment.status !== 'ACTIVE' || periodEnded) {
-      const displayStatus = enrollment.status === 'ACTIVE' ? 'EXPIRED' : enrollment.status;
-      const retention = await db.prisma.trainingDataRetentionState.findFirst({
-        where: {
-          workspaceId: service.workspaceId,
-          groupId: service.serviceId,
-          programEnrollmentId,
-        },
-        select: { endedAt: true },
-      });
-      const endedAt =
-        (periodEnded ? enrollment.endsAt : retention?.endedAt) ??
-        (displayStatus === 'EXPIRED' && enrollment.endsAt && enrollment.endsAt <= now
-          ? enrollment.endsAt
-          : null);
-      return (
-        <PublicShell showPlatformBrand={false}>
-          <main
-            className={`service-entry resale-action-page training-page ${design.frame}`}
-            style={style}
-          >
-            <AiTrainingEndedCard
-              serviceSlug={serviceSlug}
-              programEnrollmentId={programEnrollmentId}
-              programName={learnerTrainingProgramCopy(serviceSlug, program.displayName).name}
-              status={displayStatus}
-              endedAt={endedAt}
-            />
-          </main>
-        </PublicShell>
-      );
-    }
-    if (!enrollment.startsAt || enrollment.startsAt > now) {
-      return (
-        <PublicShell showPlatformBrand={false}>
-          <main
-            className={`service-entry resale-action-page training-page ${design.frame}`}
-            style={style}
-          >
-            <header className="service-entry__header">
-              <h1>AI研修の開始前です</h1>
-            </header>
-            <section className="settings-card">
-              <p>受講開始後に、今日の課題と回答提出をご利用いただけます。</p>
-              <a href={`/s/${serviceSlug}/programs`}>プログラム一覧へ戻る</a>
-            </section>
-          </main>
-        </PublicShell>
-      );
-    }
-    let trainingState;
     try {
       trainingState = await new AiTrainingParticipantService(
         new db.PrismaAiTrainingRuntimeRepository(db.prisma),

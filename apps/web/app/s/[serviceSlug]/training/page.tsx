@@ -2,6 +2,7 @@ import design from '../../../../src/components/manaberu-learner.module.css';
 import type { Route } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { ApplicationError } from '@bunshin/shared';
 import { z } from 'zod';
 import { currentUserProvider } from '../../../../src/auth/current-user';
 import {
@@ -19,6 +20,7 @@ const actionSchema = z.object({
   serviceSlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   enrollmentId: z.string().uuid(),
   accepted: z.literal('yes'),
+  textDigest: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
 export async function acceptAiTrainingConsent(formData: FormData) {
@@ -28,11 +30,18 @@ export async function acceptAiTrainingConsent(formData: FormData) {
   const actor = await (await currentUserProvider()).getCurrentUser();
   if (!actor)
     redirect(`/login?returnTo=${encodeURIComponent(`/s/${input.data.serviceSlug}/training`)}`);
-  await recordAiTrainingUsageConsent({
-    serviceSlug: input.data.serviceSlug,
-    userId: actor.userId,
-    enrollmentId: input.data.enrollmentId,
-  });
+  try {
+    await recordAiTrainingUsageConsent({
+      serviceSlug: input.data.serviceSlug,
+      userId: actor.userId,
+      enrollmentId: input.data.enrollmentId,
+      textDigest: input.data.textDigest,
+    });
+  } catch (error) {
+    if (error instanceof ApplicationError && ['NOT_FOUND', 'CONFLICT'].includes(error.code))
+      redirect(`/s/${input.data.serviceSlug}/training`);
+    throw error;
+  }
   redirect(`/s/${input.data.serviceSlug}/programs/${input.data.enrollmentId}` as Route);
 }
 
@@ -118,6 +127,11 @@ export default async function AiTrainingConfirmationPage({
                     <form action={acceptAiTrainingConsent} className="form-stack">
                       <input type="hidden" name="serviceSlug" value={serviceSlug} />
                       <input type="hidden" name="enrollmentId" value={enrollment.enrollmentId} />
+                      <input
+                        type="hidden"
+                        name="textDigest"
+                        value={enrollment.consentTextDigest ?? ''}
+                      />
                       <label>
                         <input type="checkbox" name="accepted" value="yes" required />
                         {policyCopy.checkboxLabel}

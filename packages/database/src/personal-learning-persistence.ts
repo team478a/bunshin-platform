@@ -23,6 +23,7 @@ import {
   AI_TRAINING_CONSULTATION_RULE_VERSION,
   personalLearningDynamicProgramAllows,
   personalLearningMode,
+  personalLearningOfferPolicy,
   personalLearningFeatureEnabled,
   consultAiTrainingLearning,
   projectAiTrainingLearnerProfiles,
@@ -33,6 +34,8 @@ import {
   requirePersonalLearningPilotSeat,
   requireTrainingLearnerRole,
 } from './personal-learning-pilot-seat';
+
+import { readTrainingAutoAdmissionPolicy } from './service-registration-training-admission';
 
 type Tx = Prisma.TransactionClient;
 type Confirmation = Prisma.PersonalLearningGoalConfirmationGetPayload<{ include: { goal: true } }>;
@@ -167,6 +170,45 @@ export class PrismaPersonalLearningPersistenceRepository implements PersonalLear
     input: PersonalLearningActor,
   ): Promise<readonly LearningDefinitionReference[]> {
     const s = input.scope;
+    const registration = await tx.serviceRegistrationPolicy.findFirst({
+      where: {
+        workspaceId: s.workspaceId,
+        groupId: s.groupId,
+        configuration: { slug: 'manaberu-style' },
+      },
+      select: { onboardingConfig: true },
+    });
+    const admission = readTrainingAutoAdmissionPolicy(registration?.onboardingConfig);
+    if (admission?.enabled) {
+      const enrollment = await tx.programEnrollment.findFirst({
+        where: {
+          id: s.programEnrollmentId,
+          workspaceId: s.workspaceId,
+          groupId: s.groupId,
+          groupMembershipId: s.groupMembershipId,
+          serviceProgramId: admission.serviceProgramId,
+          programOfferingId: admission.programOfferingId,
+        },
+        select: { id: true },
+      });
+      const program =
+        enrollment &&
+        (await tx.serviceProgram.findFirst({
+          where: {
+            id: admission.serviceProgramId,
+            workspaceId: s.workspaceId,
+            groupId: s.groupId,
+            status: 'ACTIVE',
+          },
+          select: { settings: true },
+        }));
+      if (
+        program &&
+        personalLearningMode(program.settings) === 'FIXED_DEFINITIONS_V1' &&
+        personalLearningOfferPolicy(program.settings) === 'AI_SKILL_V1'
+      )
+        return AI_TRAINING_LEARNING_DEFINITION_FIXTURES.map((definition) => definition.reference);
+    }
     const rows = await tx.$queryRaw<
       { packageKey: string; definitionKey: string; version: string }[]
     >`
