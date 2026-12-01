@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../src/services/personal-learning-runtime-flags', () => ({
+  personalLearningPilotEnabled: () => true,
+  personalLearningRequestEnabled: () => true,
+}));
 
 const f = vi.hoisted(() => ({
   service: vi.fn(),
@@ -11,6 +15,7 @@ const f = vi.hoisted(() => ({
   enrollmentMany: vi.fn(),
   enrollment: vi.fn(),
   seatMany: vi.fn(),
+  seat: vi.fn(),
   consentMany: vi.fn(),
   consent: vi.fn(),
   upsert: vi.fn(),
@@ -20,7 +25,7 @@ const transactionClient = {
   groupMembership: { findFirst: f.membership },
   programEnrollment: { findFirst: f.enrollment },
   serviceProgram: { findFirst: f.program },
-  personalLearningPilotSeat: { findFirst: vi.fn() },
+  personalLearningPilotSeat: { findFirst: f.seat },
   aiTrainingUsageConsent: { upsert: f.upsert },
 };
 
@@ -30,7 +35,7 @@ vi.mock('@bunshin/database', () => ({
     groupMembership: { findFirst: f.membership },
     serviceProgram: { findMany: f.programMany, findFirst: f.program },
     programEnrollment: { findMany: f.enrollmentMany, findFirst: f.enrollment },
-    personalLearningPilotSeat: { findMany: f.seatMany, findFirst: vi.fn() },
+    personalLearningPilotSeat: { findMany: f.seatMany, findFirst: f.seat },
     aiTrainingUsageConsent: { findMany: f.consentMany, findFirst: f.consent },
     $transaction: (callback: (tx: typeof transactionClient) => unknown) =>
       callback(transactionClient),
@@ -55,6 +60,7 @@ const trainingPage = readFileSync(
 const enrollmentId = '00000000-0000-4000-8000-000000000001';
 const invalidSettings = {
   moduleKey: 'AI_TRAINING_V1',
+  trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
   learningOfferPolicy: 'UNKNOWN_POLICY',
   personalLearningPilot: {
     enabled: true,
@@ -77,7 +83,7 @@ describe('invalid offer policy consent boundaries', () => {
       serviceId: 'group',
       configuration: { displayName: 'service' },
     });
-    f.membership.mockResolvedValue({ id: 'membership' });
+    f.membership.mockResolvedValue({ id: 'membership', serviceRole: 'PARTICIPANT' });
     f.enrollment.mockResolvedValue({
       id: enrollmentId,
       serviceProgramId: 'program',
@@ -135,7 +141,12 @@ describe('invalid offer policy consent boundaries', () => {
       },
     ]);
     f.seatMany.mockResolvedValue([
-      { serviceProgramId: 'program', programEnrollmentId: enrollmentId },
+      {
+        serviceProgramId: 'program',
+        programEnrollmentId: enrollmentId,
+        kind: 'INTERNAL',
+        cohort: 'INTERNAL',
+      },
     ]);
     f.consentMany.mockResolvedValue([
       {
@@ -181,7 +192,12 @@ describe('invalid offer policy consent boundaries', () => {
       },
     ]);
     f.seatMany.mockResolvedValue([
-      { serviceProgramId: 'program', programEnrollmentId: enrollmentId },
+      {
+        serviceProgramId: 'program',
+        programEnrollmentId: enrollmentId,
+        kind: 'INTERNAL',
+        cohort: 'INTERNAL',
+      },
     ]);
     f.consentMany.mockResolvedValue([
       {
@@ -208,9 +224,81 @@ describe('invalid offer policy consent boundaries', () => {
     expect(current.enrollments[0]).toMatchObject({ offerPolicy: 'SIDE_HUSTLE_V1', state: 'READY' });
   });
 
+  it('lets paid participants re-consent to changed text while preserving the previous receipt', async () => {
+    const settings = { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' };
+    const scope = { serviceSlug: 'service', userId: 'user', enrollmentId };
+    const textDigest = aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT);
+    const seat = { kind: 'EXTERNAL', cohort: 'WAVE_1' };
+    f.program.mockResolvedValue({ settings });
+    f.programMany.mockResolvedValue([
+      { id: 'program', displayName: 'program', status: 'ACTIVE', settings },
+    ]);
+    f.enrollmentMany.mockResolvedValue([
+      {
+        id: enrollmentId,
+        serviceProgramId: 'program',
+        startsAt: new Date('2026-10-01'),
+        endsAt: null,
+      },
+    ]);
+    f.seat.mockResolvedValue(seat);
+    f.seatMany.mockResolvedValue([
+      { ...seat, serviceProgramId: 'program', programEnrollmentId: enrollmentId },
+    ]);
+    f.consentMany.mockResolvedValue([]);
+    expect((await readAiTrainingParticipation(scope.serviceSlug, scope.userId)).state).toBe(
+      'CONSENT_REQUIRED',
+    );
+    await expect(
+      recordAiTrainingUsageConsent({ ...scope, textDigest: 'old' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.upsert).not.toHaveBeenCalled();
+    f.upsert.mockResolvedValueOnce({ textDigest: 'old' });
+    f.upsert.mockImplementationOnce(
+      ({ create }: { create: { consentVersion: string; textDigest: string; consentedAt: Date } }) =>
+        create,
+    );
+    const receipt = await recordAiTrainingUsageConsent({ ...scope, textDigest });
+    expect(receipt).toMatchObject({
+      consentVersion: expect.stringMatching(/^TEXT_[a-f0-9]{64}$/),
+      textDigest,
+    });
+    expect(f.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({ update: {} }));
+    expect(f.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({ update: {} }));
+    f.consentMany.mockResolvedValue([{ ...receipt, programEnrollmentId: enrollmentId }]);
+    expect((await readAiTrainingParticipation(scope.serviceSlug, scope.userId)).state).toBe(
+      'READY',
+    );
+  });
+
+  it('keeps pending start dates out of the available list', async () => {
+    f.programMany.mockResolvedValue([
+      {
+        id: 'program',
+        displayName: 'program',
+        status: 'ACTIVE',
+        settings: { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' },
+      },
+    ]);
+    f.enrollmentMany.mockResolvedValue([
+      { id: enrollmentId, serviceProgramId: 'program', startsAt: null, endsAt: null },
+    ]);
+    f.seatMany.mockResolvedValue([]);
+    f.consentMany.mockResolvedValue([]);
+    expect(await readAiTrainingParticipation('service', 'user')).toMatchObject({
+      state: 'ENROLLMENT_WAITING',
+      enrollments: [],
+    });
+  });
+
   it('refuses to save consent for an invalid-policy Program', async () => {
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'training participation unavailable' });
     expect(f.upsert).not.toHaveBeenCalled();
   });
@@ -219,7 +307,12 @@ describe('invalid offer policy consent boundaries', () => {
     f.program.mockResolvedValue(null);
 
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'training participation unavailable' });
     expect(f.program).toHaveBeenCalledWith(
       expect.objectContaining({

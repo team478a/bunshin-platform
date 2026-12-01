@@ -12,13 +12,8 @@ import { z } from 'zod';
 import { resolveMemberServiceContext, type PublicServiceContext } from './public-service';
 import { requireAiTrainingUsageConsent } from './ai-training-consent';
 
-export function personalLearningPilotEnabled() {
-  return (
-    process.env['PERSONAL_LEARNING_PILOT'] === 'true' &&
-    (getServerEnvironment().APP_ENV !== 'production' ||
-      process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true')
-  );
-}
+import { personalLearningPilotEnabled } from './personal-learning-runtime-flags';
+export { personalLearningPilotEnabled } from './personal-learning-runtime-flags';
 /** Used again at queue/worker execution, not just when a page was opened. */
 export function personalLearningPilotExecutionAllowed(
   settings: unknown,

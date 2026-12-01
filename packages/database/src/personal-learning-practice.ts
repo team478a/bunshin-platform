@@ -15,6 +15,7 @@ import {
   type SavedPersonalLearningRequest,
 } from '@bunshin/application';
 import { PrismaLearningCandidateRepository } from './personal-learning-lesson-candidate';
+import { allowsPersonalLearningPractice } from './personal-learning-practice-policy';
 import { readPracticeSupportHistory } from './personal-learning-practice-support-history';
 
 const object = (v: unknown): Record<string, unknown> =>
@@ -38,10 +39,9 @@ export class PrismaPersonalLearningPracticeRepository
     const program = await tx.serviceProgram.findUniqueOrThrow({
       where: { id: enrollment.serviceProgramId },
     });
-    const policy = object(object(program.settings).personalLearningPracticePolicy);
     return {
       program,
-      allowed: policy.enabled === true && policy.version === LEARNING_CANDIDATE_POLICY,
+      allowed: allowsPersonalLearningPractice(program.settings, enrollment.id),
     };
   }
   protected async current(tx: Tx, actor: PersonalLearningActor) {

@@ -689,7 +689,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.personalLearningRequest.count({ where: f.scope })).toBe(0);
       await expect(f.candidates.readCandidate(f.actor)).rejects.toThrow();
     });
-    async function dynamicPracticeFixture(withPilotSeat = false) {
+    async function dynamicPracticeFixture(seatKind: 'INTERNAL' | 'EXTERNAL' | false = false) {
       const f = await lessonFixture();
       const candidate = await f.candidates.save(f.input);
       await f.candidates.confirm({
@@ -710,28 +710,25 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           },
         },
       });
-      if (withPilotSeat) {
+      if (seatKind) {
         await client.serviceProgram.update({
           where: { id: f.enrollment.serviceProgramId },
           data: {
             settings: {
               moduleKey: 'AI_TRAINING_V1',
-              personalLearningPracticePolicy: {
-                enabled: true,
-                version: 'LEARNER_PRACTICE_TOOL_INDEPENDENT_V1',
-              },
               trainingOperations: {
                 notificationsEnabled: false,
                 postponedReminderEnabled: false,
               },
               personalLearningPilot: {
                 enabled: true,
+                learningMode: 'DYNAMIC_V1',
                 enrollmentIds: [f.enrollment.id],
                 participantControl: {
                   version: 'PILOT_PARTICIPANT_CAP_V1',
                   revision: 1,
                   externalParticipantCap: 5,
-                  internalParticipantCap: 0,
+                  internalParticipantCap: 1,
                   currentWave: 1,
                   currentWaveCap: 5,
                 },
@@ -746,8 +743,8 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
             serviceProgramId: f.enrollment.serviceProgramId,
             participantHash: pilotParticipantHash(f.enrollment.serviceProgramId, f.scope.userId),
             programEnrollmentId: f.enrollment.id,
-            kind: 'EXTERNAL',
-            cohort: 'WAVE_1',
+            kind: seatKind,
+            cohort: seatKind === 'INTERNAL' ? 'INTERNAL' : 'WAVE_1',
             seatNumber: 1,
           },
         });
@@ -761,27 +758,34 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       };
       return { ...f, practice, start };
     }
-    it('allows the regular free-intent flow only for a live external Pilot seat', async () => {
-      const f = await dynamicPracticeFixture(true);
-      const request = new PrismaPersonalLearningRequestRepository(client, () => now);
-      await expect(request.readRequest(f.actor)).resolves.toMatchObject({
-        id: f.request.id,
-        originalText: f.request.originalText,
-      });
-      const seat = await client.personalLearningPilotSeat.findUniqueOrThrow({
-        where: {
-          serviceProgramId_programEnrollmentId: {
-            serviceProgramId: f.enrollment.serviceProgramId,
-            programEnrollmentId: f.enrollment.id,
+    it.each(['INTERNAL', 'EXTERNAL'] as const)(
+      'allows dynamic learning on a live %s seat before revocation',
+      async (seatKind) => {
+        const f = await dynamicPracticeFixture(seatKind);
+        const request = new PrismaPersonalLearningRequestRepository(client, () => now);
+        await expect(request.readRequest(f.actor)).resolves.toMatchObject({
+          id: f.request.id,
+          originalText: f.request.originalText,
+        });
+        expect((await f.practice.readPractice(f.actor)).allowed).toBe(true);
+        expect(await f.practice.startPractice(f.start)).toMatchObject({
+          candidate: { id: f.start.candidateId },
+        });
+        const seat = await client.personalLearningPilotSeat.findUniqueOrThrow({
+          where: {
+            serviceProgramId_programEnrollmentId: {
+              serviceProgramId: f.enrollment.serviceProgramId,
+              programEnrollmentId: f.enrollment.id,
+            },
           },
-        },
-      });
-      await client.personalLearningPilotSeat.update({
-        where: { id: seat.id },
-        data: { revokedAt: new Date() },
-      });
-      await expect(request.readRequest(f.actor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    });
+        });
+        await client.personalLearningPilotSeat.update({
+          where: { id: seat.id },
+          data: { revokedAt: new Date() },
+        });
+        await expect(request.readRequest(f.actor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      },
+    );
     it('dynamic practice: starts once without a prepared Profile and keeps original material across a new wish', async () => {
       const f = await dynamicPracticeFixture();
       expect(await client.trainingParticipantProfile.count()).toBe(0);
@@ -831,7 +835,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.learningDefinitionApproval.count()).toBe(0);
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
-      const f = await dynamicPracticeFixture(true);
+      const f = await dynamicPracticeFixture('EXTERNAL');
       const current = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const firstInput = {
@@ -941,7 +945,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       ).toBe('STARTED');
     });
     it('dynamic practice: generates a reviewed next step and switches only after learner confirmation', async () => {
-      const f = await dynamicPracticeFixture(true);
+      const f = await dynamicPracticeFixture('EXTERNAL');
       const first = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const text = '見出しを一か所、自分で直しました。';
@@ -6266,6 +6270,60 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       await expect(
         repo.record({ ...input, usageKey: input.usageKey.replace('attempt:1', 'attempt:2') }),
       ).rejects.toThrow();
+    });
+    it('offers built-in definitions only to the configured Manaberu public fixed course', async () => {
+      const f = await fixture(false);
+      const programId = f.enrollment.serviceProgramId;
+      await client.serviceProgram.update({
+        where: { id: programId },
+        data: {
+          settings: {
+            moduleKey: 'AI_TRAINING_V1',
+            personalLearningPilot: { enabled: true, enrollmentIds: [f.enrollment.id] },
+            trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+          },
+        },
+      });
+      const pilot = new PrismaPersonalLearningPilotRepository(client, () => now);
+      await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: false });
+      const configuration = await client.serviceConfiguration.create({
+        data: {
+          workspaceId: f.scope.workspaceId,
+          groupId: f.scope.groupId,
+          slug: 'manaberu-style',
+          displayName: 'Synthetic Manaberu',
+          operatorName: 'Synthetic',
+          description: 'Synthetic',
+          visibility: 'PUBLIC',
+          createdByUserId: f.owner.id,
+          updatedByUserId: f.owner.id,
+        },
+      });
+      await client.serviceRegistrationPolicy.create({
+        data: {
+          workspaceId: f.scope.workspaceId,
+          groupId: f.scope.groupId,
+          configurationId: configuration.id,
+          mode: 'PUBLIC',
+          onboardingConfig: {
+            trainingAutoAdmission: {
+              enabled: true,
+              version: 'SERVICE_TRAINING_AUTO_ADMISSION_V1',
+              serviceProgramId: programId,
+              programOfferingId: f.enrollment.programOfferingId,
+            },
+          },
+        },
+      });
+      await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: true });
+      await expect(pilot.consult(f.confirm)).resolves.toMatchObject({
+        status: 'LEARNER_SELECTED_CANDIDATE',
+      });
+      await client.serviceConfiguration.update({
+        where: { id: configuration.id },
+        data: { slug: 'other-synthetic-test' },
+      });
+      await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: false });
     });
     it('lets an active fixed Pilot learner initialize their own profile once', async () => {
       const f = await fixture();

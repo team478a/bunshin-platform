@@ -12,12 +12,8 @@ import { resolveMemberServiceContext } from './public-service';
 import { requireAiTrainingUsageConsent } from './ai-training-consent';
 
 /** Incomplete lesson flow must not be exposed in production. No learner allowlist. */
-export function personalLearningRequestEnabled() {
-  return (
-    process.env['PERSONAL_LEARNING_REQUEST_INTAKE'] === 'true' &&
-    ['development', 'staging', 'production'].includes(getServerEnvironment().APP_ENV)
-  );
-}
+import { personalLearningRequestEnabled } from './personal-learning-runtime-flags';
+export { personalLearningRequestEnabled } from './personal-learning-runtime-flags';
 export async function resolvePersonalLearningRequestActor(
   slug: string,
   enrollmentId: string,

@@ -103,6 +103,27 @@ describe('ended training participant view', () => {
       }
     },
   );
+  it.each(['COMPLETED', 'CANCELLED', 'EXPIRED'])(
+    'shows the ended view for Pilot status %s',
+    async (status) => {
+      fake.program.mockResolvedValue({
+        status: 'ACTIVE',
+        displayName: 'Pilot',
+        settings: {
+          moduleKey: 'AI_TRAINING_V1',
+          personalLearningPilot: { enabled: true, enrollmentIds: ['enrollment'] },
+        },
+      });
+      fake.enrollment.mockResolvedValue({
+        serviceProgramId: 'program',
+        status,
+        endsAt: new Date('2026-01-01'),
+      });
+      const html = renderToStaticMarkup(await renderPage());
+      expect(html).toContain('AI研修の受講状況');
+      expect(fake.current).not.toHaveBeenCalled();
+    },
+  );
   it('preserves active training path and reads no retention state there', async () => {
     fake.enrollment.mockResolvedValue({
       serviceProgramId: 'program',

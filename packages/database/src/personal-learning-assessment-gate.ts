@@ -1,7 +1,6 @@
 import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
   PERSONAL_LEARNING_PRACTICE_VERSION,
-  LEARNING_CANDIDATE_POLICY,
   parseStoredPersonalLearningEvidenceSubmission,
   validateLearningLessonProposal,
   validatePersonalLearningEvidenceSubmission,
@@ -13,6 +12,7 @@ import {
   AI_TRAINING_LEARNING_DEFINITION_FIXTURES,
   learningDefinitionIdentity,
 } from '@bunshin/capability-training';
+import { allowsPersonalLearningPractice } from './personal-learning-practice-policy';
 import { PrismaPersonalLearningPilotRepository } from './personal-learning-pilot';
 
 function denied(): never {
@@ -121,7 +121,7 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
           expectedRevision: submission.revision - 1,
         });
         const goalId = dynamic.goalId;
-        const [goal, plan, programs] = await Promise.all([
+        const [goal, plan, enrollment] = await Promise.all([
           tx.programMemberGoal.findFirst({
             where: {
               id: goalId as string,
@@ -143,17 +143,32 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
             },
             select: { planId: true },
           }),
-          tx.serviceProgram.findFirst({
-            where: { workspaceId: s.workspaceId, groupId: s.groupId, status: 'ACTIVE' },
-            select: { settings: true },
+          tx.programEnrollment.findFirst({
+            where: {
+              id: s.programEnrollmentId,
+              workspaceId: s.workspaceId,
+              groupId: s.groupId,
+              groupMembershipId: s.groupMembershipId,
+            },
+            select: { serviceProgramId: true },
           }),
         ]);
-        const policy = object(object(programs?.settings).personalLearningPracticePolicy);
+        const program =
+          enrollment &&
+          (await tx.serviceProgram.findFirst({
+            where: {
+              id: enrollment.serviceProgramId,
+              workspaceId: s.workspaceId,
+              groupId: s.groupId,
+              status: 'ACTIVE',
+            },
+            select: { settings: true },
+          }));
         if (
           !goal ||
           !plan ||
-          policy.enabled !== true ||
-          policy.version !== LEARNING_CANDIDATE_POLICY ||
+          !program ||
+          !allowsPersonalLearningPractice(program.settings, s.programEnrollmentId) ||
           !Number.isSafeInteger(submission.revision) ||
           submission.revision < 1 ||
           submission.revision > 100

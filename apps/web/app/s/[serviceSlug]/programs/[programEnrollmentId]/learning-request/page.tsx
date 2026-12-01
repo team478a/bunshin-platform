@@ -1,8 +1,7 @@
 import design from '../../../../../../src/components/manaberu-learner.module.css';
 import { MANABERU_SERVICE_SLUG } from '../../../../../../src/services/service-auth-brand';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { ApplicationError } from '@bunshin/shared';
-import { LEARNING_CANDIDATE_POLICY } from '@bunshin/application';
 import { resolveAuthenticatedMemberServicePage } from '../../../../../../src/services/member-service-page';
 import {
   resolvePersonalLearningRequestActor,
@@ -27,13 +26,13 @@ export default async function Page({
   params: Promise<{ serviceSlug: string; programEnrollmentId: string }>;
   searchParams: Promise<{ topicId?: string }>;
 }) {
-  if (!personalLearningRequestEnabled()) notFound();
   const { serviceSlug, programEnrollmentId } = await params;
   const { topicId: selectedTopicId } = await searchParams;
   const { actor } = await resolveAuthenticatedMemberServicePage(
     serviceSlug,
     `/s/${serviceSlug}/programs/${programEnrollmentId}/learning-request`,
   );
+  if (!personalLearningRequestEnabled()) redirect(`/s/${serviceSlug}/training`);
   try {
     let input = await resolvePersonalLearningRequestActor(
       serviceSlug,
@@ -235,10 +234,6 @@ export default async function Page({
     ) : null;
     if (multiTopic && !input.topicId && simpleStart && topics.length === 0) {
       const intake = `/api/services/${serviceSlug}/ai-training/enrollments/${programEnrollmentId}/learning-request`;
-      const settings = program?.settings as {
-        personalLearningPracticePolicy?: { enabled?: boolean; version?: string };
-      } | null;
-      const policy = settings?.personalLearningPracticePolicy;
       return (
         <main className={`${design.frame} ${design.flow}`}>
           <PersonalLearningRequestCard
@@ -250,7 +245,7 @@ export default async function Page({
             candidateEndpoint={`${intake}/candidate`}
             practiceEndpoint={`${intake}/practice`}
             initialPractice={{
-              allowed: policy?.enabled === true && policy.version === LEARNING_CANDIDATE_POLICY,
+              allowed: true,
               current: null,
             }}
             conversationEndpoint={
