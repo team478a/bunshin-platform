@@ -89,8 +89,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     select: { id: true, displayName: true, status: true, settings: true },
     orderBy: { createdAt: 'asc' },
   });
-  // This confirmation page is specifically for the manually seated closed Pilot. Legacy
-  // AI-training programs keep their existing UX and authorization boundary.
+  // Personal Learning uses enrollment-level AI consent. The legacy route uses its own entry.
   const pilotPrograms = programs.filter(
     ({ settings }) =>
       isPersonalLearningPilotProgram(settings) && personalLearningOfferPolicy(settings) !== null,
@@ -154,7 +153,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const offerPolicy = personalLearningOfferPolicy(program.settings)!;
     const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
     const consentIdentity = aiTrainingConsentIdentity(offerPolicy);
-    const hasInternalSeat = seats.some(
+    const hasSeat = seats.some(
       (seat) =>
         seat.serviceProgramId === program.id &&
         seat.programEnrollmentId === enrollment.id &&
@@ -170,7 +169,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const state = resolveAiTrainingParticipationState({
       hasProgram: programAvailable(program.settings, enrollment.id),
       hasEnrollment: true,
-      hasInternalSeat,
+      hasEligibleSeat: hasSeat,
       hasCurrentConsent: Boolean(consent),
     });
     return {
@@ -190,7 +189,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
       ? rows.some(({ state: rowState }) => rowState !== 'PROGRAM_WAITING')
       : activePilotPrograms.length > 0,
     hasEnrollment: availableEnrollments.length > 0,
-    hasInternalSeat: rows.some(({ state: enrollmentState }) =>
+    hasEligibleSeat: rows.some(({ state: enrollmentState }) =>
       ['CONSENT_REQUIRED', 'READY'].includes(enrollmentState),
     ),
     hasCurrentConsent: rows.some(({ state: enrollmentState }) => enrollmentState === 'READY'),
