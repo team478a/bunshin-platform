@@ -34,7 +34,7 @@ export function registerExternalReadGrantIntegrationCases(client: PrismaClient) 
       workspaces.length = 0;
       users.length = 0;
     });
-    async function fixture() {
+    async function fixture(environment: 'test' | 'staging' = 'test') {
       const user = await client.user.create({ data: { displayName: 'Synthetic external owner' } });
       users.push(user.id);
       const workspace = await client.workspace.create({
@@ -132,7 +132,7 @@ export function registerExternalReadGrantIntegrationCases(client: PrismaClient) 
       let clock = new Date(epoch);
       const repository = new PrismaExternalReadGrantRepository(
         client,
-        'test',
+        environment,
         () => policy,
         () => clock,
         'https://auth.example.invalid/auth/v1',
@@ -143,7 +143,7 @@ export function registerExternalReadGrantIntegrationCases(client: PrismaClient) 
         sessionId: randomUUID(),
         clientId: principal.clientId,
         audience: 'authenticated',
-        environment: 'test' as const,
+        environment,
         expiresAt: new Date('2026-11-03T02:00:00Z'),
       };
       await client.authIdentity.create({
@@ -393,6 +393,53 @@ export function registerExternalReadGrantIntegrationCases(client: PrismaClient) 
       await expect(
         f.repository.resolveOperation('daily-post-ideas:read', f.credential, signal()),
       ).resolves.toBeNull();
+    });
+    it('isolates the three MCP operation grants in staging and enforces owner revocation', async () => {
+      const f = await fixture('staging');
+      const other = await fixture('staging');
+      const staging = {
+        ...f.credential,
+        audience: 'https://staging.example.invalid/api/mcp',
+      };
+      const operations = [
+        'member-usage:read',
+        'daily-post-ideas:read',
+        'campaign-brief:read',
+      ] as const;
+      for (const operation of operations) {
+        await expect(
+          f.repository.resolveOperation(operation, staging, signal()),
+        ).resolves.toBeNull();
+        const grant = await f.manager.issue(f.owner, {
+          ...f.command,
+          commandId: randomUUID(),
+          operation,
+        });
+        await expect(
+          f.repository.resolveOperation(operation, staging, signal()),
+        ).resolves.toMatchObject({
+          connectionId: grant.connectionId,
+          environment: 'staging',
+        });
+        const deniedCredentials = [
+          { ...staging, subject: other.credential.subject },
+          { ...staging, environment: 'production' as const },
+          { ...staging, clientId: 'unreviewed-client' },
+          { ...staging, issuer: 'https://other-auth.example.invalid/auth/v1' },
+        ];
+        for (const credential of deniedCredentials) {
+          await expect(
+            f.repository.resolveOperation(operation, credential, signal()),
+          ).resolves.toBeNull();
+        }
+        await f.manager.revoke(f.owner, {
+          connectionId: grant.connectionId,
+          expectedRevision: 1,
+        });
+        await expect(
+          f.repository.resolveOperation(operation, staging, signal()),
+        ).resolves.toBeNull();
+      }
     });
     it('denies an operation when OAuth identity has multiple Bunshin grants', async () => {
       const f = await fixture();
