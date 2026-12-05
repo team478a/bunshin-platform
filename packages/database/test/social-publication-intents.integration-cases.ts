@@ -391,9 +391,19 @@ export function registerSocialPublicationIntentIntegrationCases(client: PrismaCl
 
     it('blocks publication after the target Grant is removed without disconnecting a shared Grant', async () => {
       const f = await fixture();
-      const { id: _id, ...original } = f.bunshin;
       const other = await client.bunshin.create({
-        data: { ...original, slug: `publisher-${randomUUID()}` },
+        data: {
+          workspaceId: f.workspace.id,
+          groupId: f.group.id,
+          ownerUserId: f.user.id,
+          name: 'Second publisher',
+          slug: `publisher-${randomUUID()}`,
+          type: 'COPY',
+          status: 'ACTIVE',
+          objectiveSummary: 'publish',
+          audienceSummary: 'audience',
+          personalitySummary: 'personality',
+        },
       });
       await client.socialAccountConnectionGrant.create({
         data: {
