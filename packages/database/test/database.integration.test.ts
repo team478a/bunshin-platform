@@ -4647,6 +4647,57 @@ describe('database ownership boundaries', () => {
     ).toEqual([]);
   });
 
+  it('limits Knowledge grants to the owner even for other managers in the same workspace', async () => {
+    const accounts = new CreateUserWithPersonalWorkspace(new PrismaAccountUnitOfWork(client));
+    const owner = await accounts.execute({ displayName: 'Knowledge Owner' });
+    const other = await accounts.execute({ displayName: 'Other Manager' });
+    const scope = { workspaceId: owner.workspace.id, actorUserId: owner.user.id };
+    const otherScope = { ...scope, actorUserId: other.user.id };
+    await client.workspaceMembership.create({
+      data: { workspaceId: scope.workspaceId, userId: other.user.id, role: 'ADMIN' },
+    });
+    const bunshin = await new PrismaBunshinRepository(client).create({
+      ...scope,
+      name: 'Knowledge Bunshin',
+      slug: `knowledge-${randomUUID()}`,
+      type: 'EXPERT',
+      objectiveSummary: 'Objective',
+      audienceSummary: 'Audience',
+      personalitySummary: 'Personality',
+    });
+    const knowledge = new PrismaOwnerKnowledgeRepository(client);
+    const item = { type: 'SKILL', title: 'Skill', content: 'Private skill' } as const;
+    const owned = await knowledge.create({ ...scope, ...item });
+    const otherOwned = await knowledge.create({ ...otherScope, ...item });
+    const grants = new PrismaKnowledgeGrantRepository(client);
+    const target = { ...scope, bunshinId: bunshin.id };
+    const ownerGrant = { ...target, knowledgeId: owned.id };
+    expect(await grants.grant(ownerGrant)).toMatchObject({ status: 'ACTIVE' });
+    expect(await grants.listGrantedKnowledge({ ...target, ...otherScope })).toEqual([]);
+    expect(
+      await grants.listGrantedKnowledge({ ...target, workspaceId: other.workspace.id }),
+    ).toEqual([]);
+    expect(await grants.grant({ ...ownerGrant, ...otherScope })).toBeNull();
+    expect(await grants.grant({ ...target, knowledgeId: otherOwned.id })).toBeNull();
+    expect(await grants.grant({ ...target, ...otherScope, knowledgeId: otherOwned.id })).toBeNull();
+
+    // Model a legacy grant that predates owner enforcement.
+    await client.bunshinKnowledgeGrant.create({
+      data: {
+        workspaceId: scope.workspaceId,
+        bunshinId: bunshin.id,
+        ownerKnowledgeId: otherOwned.id,
+        grantedByUserId: owner.user.id,
+      },
+    });
+    expect(await grants.listGrantedKnowledge(target)).toMatchObject([
+      { id: owned.id, content: item.content },
+    ]);
+    expect(await grants.listGrantedKnowledge({ ...target, ...otherScope })).toEqual([]);
+    expect(await grants.revoke(ownerGrant)).toMatchObject({ status: 'REVOKED' });
+    expect(await grants.listGrantedKnowledge(target)).toEqual([]);
+  });
+
   it('enforces default DENY, workspace isolation, revoke, and archive for Knowledge grants', async () => {
     const accounts = new CreateUserWithPersonalWorkspace(new PrismaAccountUnitOfWork(client));
     const owner = await accounts.execute({ displayName: 'Knowledge Owner' });
