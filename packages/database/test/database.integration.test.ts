@@ -6881,6 +6881,106 @@ describe('database ownership boundaries', () => {
       }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
+  it('does not leave memberships after a failed invitation reservation or registration', async () => {
+    const accounts = new CreateUserWithPersonalWorkspace(new PrismaAccountUnitOfWork(client));
+    const owner = await accounts.execute({ displayName: 'Invitation owner' });
+    const first = await accounts.execute({ displayName: 'First invitee' });
+    const second = await accounts.execute({ displayName: 'Second invitee' });
+    const workspace = await client.workspace.create({
+      data: {
+        type: 'ORGANIZATION',
+        name: 'Atomic invitation tests',
+        memberships: { create: { userId: owner.user.id, role: 'OWNER' } },
+      },
+    });
+    const service = new GroupParticipationService(new PrismaGroupParticipationRepository(client));
+    const scope = { workspaceId: workspace.id, actorUserId: owner.user.id };
+    const group = await service.createGroup({ ...scope, name: 'Invitation group' });
+    const now = new Date();
+    const invite = () =>
+      service.createInvitation({
+        ...scope,
+        groupId: group.id,
+        tokenHash: randomUUID().replaceAll('-', '').padEnd(64, 'a'),
+        expiresAt: new Date(now.getTime() + 60_000),
+      });
+    const input = (actorUserId: string, tokenHash: string) => ({
+      workspaceId: workspace.id,
+      actorUserId,
+      tokenHash,
+      now,
+    });
+    const last = await invite();
+    let waiting = 0;
+    let release: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const racing = client.$extends({
+      query: {
+        groupInvitation: {
+          async updateMany({ args, query }) {
+            if (++waiting === 2) release();
+            await ready;
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    const accept = new PrismaGroupParticipationRepository(racing);
+    const results = await Promise.all([
+      accept.acceptInvitation(input(first.user.id, last.tokenHash)),
+      accept.acceptInvitation(input(second.user.id, last.tokenHash)),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const loser = results[0] ? second.user.id : first.user.id;
+    const loserMembership = () =>
+      client.workspaceMembership.findFirst({ where: { workspaceId: workspace.id, userId: loser } });
+    expect(await loserMembership()).toBeNull();
+
+    const disabled = await invite();
+    const disableBeforeReservation = client.$extends({
+      query: {
+        groupInvitation: {
+          async updateMany({ args, query }) {
+            await client.groupInvitation.update({
+              where: { id: disabled.id },
+              data: { status: 'REVOKED' },
+            });
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    expect(
+      await new PrismaGroupParticipationRepository(disableBeforeReservation).acceptInvitation(
+        input(loser, disabled.tokenHash),
+      ),
+    ).toBeNull();
+    expect(await loserMembership()).toBeNull();
+
+    const rollback = await invite();
+    const failRegistration = client.$extends({
+      query: {
+        groupMembership: {
+          upsert() {
+            throw new Error('Simulated registration failure');
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    await expect(
+      new PrismaGroupParticipationRepository(failRegistration).acceptInvitation(
+        input(loser, rollback.tokenHash),
+      ),
+    ).rejects.toThrow('Simulated registration failure');
+    expect(await loserMembership()).toBeNull();
+    expect(await client.groupInvitation.findUnique({ where: { id: rollback.id } })).toMatchObject({
+      status: 'ACTIVE',
+      usedCount: 0,
+    });
+  });
+
   it('keeps group consent and invitations isolated by Workspace', async () => {
     const accounts = new CreateUserWithPersonalWorkspace(new PrismaAccountUnitOfWork(client));
     const owner = await accounts.execute({ displayName: 'Group Owner' });
