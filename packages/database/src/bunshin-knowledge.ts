@@ -137,17 +137,24 @@ export class PrismaKnowledgeGrantRepository implements KnowledgeGrantRepository 
           },
         },
       });
-      const item = await tx.ownerKnowledge.findFirst({
-        where: { id: input.knowledgeId, workspaceId: input.workspaceId, status: 'ACTIVE' },
-      });
       const role = bunshin?.workspace.memberships[0]?.role;
       if (
         !bunshin ||
-        !item ||
+        bunshin.ownerUserId !== input.actorUserId ||
         !role ||
         !canManageBunshin(role, input.actorUserId, bunshin.ownerUserId)
       )
         return null;
+      const item = await tx.ownerKnowledge.findFirst({
+        where: {
+          id: input.knowledgeId,
+          workspaceId: input.workspaceId,
+          ownerUserId: bunshin.ownerUserId,
+          status: 'ACTIVE',
+        },
+        select: { id: true },
+      });
+      if (!item) return null;
       const now = new Date();
       return grant(
         await tx.bunshinKnowledgeGrant.upsert({
@@ -216,25 +223,27 @@ export class PrismaKnowledgeGrantRepository implements KnowledgeGrantRepository 
   async listGrantedKnowledge(
     input: Parameters<KnowledgeGrantRepository['listGrantedKnowledge']>[0],
   ) {
-    const bunshin = await this.client.bunshin.findFirst({
+    const rows = await this.client.ownerKnowledge.findMany({
       where: {
-        id: input.bunshinId,
         workspaceId: input.workspaceId,
-        status: { not: 'ARCHIVED' },
+        ownerUserId: input.actorUserId,
+        status: 'ACTIVE',
         workspace: {
           status: 'ACTIVE',
           memberships: { some: { userId: input.actorUserId, status: 'ACTIVE' } },
         },
-      },
-      select: { id: true },
-    });
-    if (!bunshin) return [];
-    const rows = await this.client.ownerKnowledge.findMany({
-      where: {
-        workspaceId: input.workspaceId,
-        status: 'ACTIVE',
         grants: {
-          some: { workspaceId: input.workspaceId, bunshinId: bunshin.id, status: 'ACTIVE' },
+          some: {
+            workspaceId: input.workspaceId,
+            bunshinId: input.bunshinId,
+            status: 'ACTIVE',
+            revokedAt: null,
+            bunshin: {
+              workspaceId: input.workspaceId,
+              ownerUserId: input.actorUserId,
+              status: { not: 'ARCHIVED' },
+            },
+          },
         },
       },
       orderBy: { updatedAt: 'desc' },
