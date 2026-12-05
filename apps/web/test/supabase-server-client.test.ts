@@ -1,6 +1,10 @@
-import type { CookieOptions } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type NextCookieOptions = Extract<
+  Parameters<NextResponse['cookies']['set']>,
+  [string, string, ...unknown[]]
+>[2];
 
 const state = vi.hoisted(() => ({
   set: vi.fn(),
@@ -99,8 +103,8 @@ describe('Supabase server cookie adapter', () => {
 
   it.each(['メール', 'LINE'])('%sログインの検証後に分割セッションを保護する', async () => {
     const response = new NextResponse();
-    state.set.mockImplementation((name: string, value: string, options?: CookieOptions) => {
-      response.cookies.set(name, value, options);
+    state.set.mockImplementation((name: string, value: string, options?: NextCookieOptions) => {
+      response.cookies.set({ ...options, name, value });
     });
     const buffered = await createSupabaseAttemptClient();
     state.adapter?.setAll([
@@ -121,8 +125,8 @@ describe('Supabase server cookie adapter', () => {
 
   it('既存セッションの更新とログアウト時の分割Cookie削除で同じ属性を適用する', async () => {
     const response = new NextResponse();
-    state.set.mockImplementation((name: string, value: string, options?: CookieOptions) => {
-      response.cookies.set(name, value, options);
+    state.set.mockImplementation((name: string, value: string, options?: NextCookieOptions) => {
+      response.cookies.set({ ...options, name, value });
     });
     await createSupabaseServerClient();
     state.adapter?.setAll([
