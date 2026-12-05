@@ -254,10 +254,11 @@ export function registerSocialPublicationIntentIntegrationCases(client: PrismaCl
         userId: user.id,
         bunshinId: bunshin.id,
       };
-      const connection = await new PrismaSocialAccountConnections(client, {
+      const connections = new PrismaSocialAccountConnections(client, {
         seal: () => 'sealed-token',
         open: () => 'private-token',
-      }).save(user.id, owner, {
+      });
+      const connection = await connections.save(user.id, owner, {
         platform: 'INSTAGRAM',
         externalAccountId: '17841400000000000',
         displayName: 'test.account',
@@ -277,6 +278,7 @@ export function registerSocialPublicationIntentIntegrationCases(client: PrismaCl
         media,
         owner,
         connection,
+        connections,
         repository: new PrismaSocialPublicationIntents(client),
       };
     }
@@ -327,9 +329,9 @@ export function registerSocialPublicationIntentIntegrationCases(client: PrismaCl
         intentId: approved.id,
         actorUserId: f.user.id,
       });
-      expect(claimed.terminal).toBe(false);
+      if (claimed.terminal) throw new Error('Expected a fresh publication claim');
       await f.repository.recordContainer(approved.id, '123456789');
-      await f.repository.beginAmbiguousPublish(approved.id, '123456789');
+      await f.repository.beginAmbiguousPublish(approved.id, '123456789', claimed.grantId);
       await expect(
         f.repository.claim({
           workspaceId: f.workspace.id,
@@ -385,6 +387,59 @@ export function registerSocialPublicationIntentIntegrationCases(client: PrismaCl
           actorUserId: f.user.id,
         }),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    });
+
+    it('blocks publication after the target Grant is removed without disconnecting a shared Grant', async () => {
+      const f = await fixture();
+      const { id: _id, ...original } = f.bunshin;
+      const other = await client.bunshin.create({
+        data: { ...original, slug: `publisher-${randomUUID()}` },
+      });
+      await client.socialAccountConnectionGrant.create({
+        data: {
+          id: randomUUID(),
+          connectionId: f.connection.id,
+          workspaceId: f.workspace.id,
+          groupId: f.group.id,
+          groupMembershipId: f.membership.id,
+          userId: f.user.id,
+          bunshinId: other.id,
+        },
+      });
+      const approved = await f.repository.approve({
+        ...f.owner,
+        actorUserId: f.user.id,
+        socialProfileId: f.profile.id,
+        dailyMissionId: f.mission.id,
+        contentVariantId: f.variant.id,
+        connectionId: f.connection.id,
+        mediaId: f.media.id,
+        caption: 'approved caption',
+        scheduledAt: new Date(Date.now() + 30_000),
+        idempotencyKey: randomUUID(),
+        correlationId: randomUUID(),
+        environment: 'DEVELOPMENT',
+      });
+      const claimed = await f.repository.claim({
+        workspaceId: f.workspace.id,
+        intentId: approved.id,
+        actorUserId: f.user.id,
+      });
+      if (claimed.terminal) throw new Error('Expected a fresh publication claim');
+      await f.repository.recordContainer(approved.id, '123456789');
+      await f.connections.disconnect(f.user.id, f.owner, f.connection.id);
+      await expect(
+        f.repository.beginAmbiguousPublish(approved.id, '123456789', claimed.grantId),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(
+        await client.socialAccountConnectionGrant.findMany({
+          where: { connectionId: f.connection.id },
+          select: { bunshinId: true, connection: { select: { status: true } } },
+        }),
+      ).toEqual([{ bunshinId: other.id, connection: { status: 'CONNECTED' } }]);
+      expect(
+        await client.socialPublicationIntent.findUnique({ where: { id: approved.id } }),
+      ).toMatchObject({ status: 'PROCESSING' });
     });
   });
 }

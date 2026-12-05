@@ -71,11 +71,11 @@ export function createSocialPublicationJobHandler(): SocialPublicationJobHandler
       if (status === 'PUBLISHED') {
         // A prior response may have been lost. Never call media_publish again.
         await repository
-          .beginAmbiguousPublish(claimed.intent.id, containerId)
+          .recordPreviouslyPublished(claimed.intent.id, containerId)
           .catch(() => undefined);
         return;
       }
-      await repository.beginAmbiguousPublish(claimed.intent.id, containerId);
+      await repository.beginAmbiguousPublish(claimed.intent.id, containerId, claimed.grantId);
       try {
         const published = await adapter.publishFinishedContainer({
           igUserId: claimed.connection.externalAccountId,
