@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
 vi.mock('@bunshin/database', () => ({
   prisma: {
     organizationPaymentConfiguration: {
-      findFirst: async () => ({ id: 'config', encryptedWebhookSecret: 'encrypted' }),
+      findFirst: () => Promise.resolve({ id: 'config', encryptedWebhookSecret: 'encrypted' }),
     },
   },
 }));
@@ -20,9 +20,11 @@ vi.mock('../src/payments/program-purchase', () => ({
   createDirectProgramCheckout: vi.fn(),
 }));
 vi.mock('../src/payments/instructor-review-stripe-event', () => ({
-  processInstructorReviewStripeEvent: async () => false,
+  processInstructorReviewStripeEvent: () => Promise.resolve(false),
 }));
-vi.mock('../src/fortune/stripe-events', () => ({ processFortuneStripeEvent: async () => false }));
+vi.mock('../src/fortune/stripe-events', () => ({
+  processFortuneStripeEvent: () => Promise.resolve(false),
+}));
 vi.mock('../src/payments/stripe-program-event', () => ({ processStripeProgramEvent: m.program }));
 vi.mock('../src/payments/commercial-invoice-payment', () => ({
   platformBillingWebhookSecret: () => m.secret,
@@ -50,7 +52,7 @@ const routes = [
     handle: (request: Request) =>
       handleLineWebhook(request, {
         environment: 'DEVELOPMENT',
-        secrets: { get: async () => m.secret },
+        secrets: { get: () => Promise.resolve(m.secret) },
         processor: { execute: m.line } as unknown as ProcessLineWebhookEvents,
       }),
   },
@@ -62,17 +64,18 @@ const routes = [
       handleGroupLineWebhook(request, id, {
         environment: 'DEVELOPMENT',
         configurations: {
-          get: async () => ({
-            workspaceId: id,
-            groupId: id,
-            configurationId: id,
-            secret: m.secret,
-            accessToken: 'synthetic-access-token',
-            serviceSlug: null,
-            serviceName: null,
-            registrationMode: null,
-            registrationLineEnabled: false,
-          }),
+          get: () =>
+            Promise.resolve({
+              workspaceId: id,
+              groupId: id,
+              configurationId: id,
+              secret: m.secret,
+              accessToken: 'synthetic-access-token',
+              serviceSlug: null,
+              serviceName: null,
+              registrationMode: null,
+              registrationLineEnabled: false,
+            }),
         },
         processor: { execute: m.line } as unknown as ProcessGroupLineWebhookEvents,
       }),
