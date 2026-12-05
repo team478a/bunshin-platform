@@ -57,6 +57,28 @@ describe('external AI MCP surface', () => {
     expect(body.result.tools.every((tool) => tool['annotations'])).toBe(true);
   });
 
+  it.each([
+    ['get_member_activity', 'memberActivity', 'usage'],
+    ['get_daily_post_ideas', 'dailyPostIdeas', 'ideas'],
+    ['get_campaign_brief', 'campaignBrief', 'campaign'],
+  ] as const)(
+    'passes verified MCP credentials to the matching read operation %s',
+    async (name, key, version) => {
+      const s = setup();
+      const response = await s.handler.fetch(request('tools/call', { name, arguments: {} }), {
+        authInfo,
+      });
+      expect(response.status).toBe(200);
+      expect(await message(response)).toMatchObject({
+        result: { content: [{ type: 'text', text: JSON.stringify({ version }) }] },
+      });
+      expect(s[key].execute).toHaveBeenCalledExactlyOnceWith(
+        'Bearer signed-token',
+        expect.stringMatching(/^[a-f0-9]{32}$/),
+      );
+    },
+  );
+
   it('derives the target from the bearer token and accepts no target arguments', async () => {
     const s = setup();
     const response = await s.handler.fetch(
