@@ -1,3 +1,4 @@
+import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import { get, type RequestOptions } from 'node:https';
@@ -7,6 +8,10 @@ import { OpenAiGroupKnowledgeExtractor } from '../src/providers/openai-group-kno
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
 vi.mock('node:https', () => ({ get: vi.fn() }));
+
+const lookupAll = vi.mocked(
+  lookup as (hostname: string, options: { all: true }) => Promise<LookupAddress[]>,
+);
 
 function mockPage(body: string | Uint8Array, headers: Record<string, string>, statusCode = 200) {
   const response = Object.assign(Readable.from([Buffer.from(body)], { objectMode: false }), {
@@ -126,7 +131,7 @@ describe('OpenAiGroupKnowledgeExtractor', () => {
     '::ffff:10.1.2.3',
     '0:0:0:0:0:ffff:a01:203',
   ])('拒否対象のDNS応答 %s ではHTTPSにもAIにも接続しない', async (address) => {
-    vi.mocked(lookup).mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
+    lookupAll.mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
     const fetcher = vi.fn();
     await expect(
       new OpenAiGroupKnowledgeExtractor({
@@ -140,7 +145,7 @@ describe('OpenAiGroupKnowledgeExtractor', () => {
   });
 
   it('公開・非公開IPの混在はHTTPSにもAIにも接続しない', async () => {
-    vi.mocked(lookup).mockResolvedValueOnce([
+    lookupAll.mockResolvedValueOnce([
       { address: '1.1.1.1', family: 4 },
       { address: 'fc00::1', family: 6 },
     ]);
@@ -201,7 +206,7 @@ describe('OpenAiGroupKnowledgeExtractor', () => {
     ['::ffff:1.1.1.1', '1.1.1.1'],
     ['2606:4700::1111', '2606:4700::1111'],
   ])('検証済みの %s に固定し、元のホスト名をTLSで検証する', async (address, pinned) => {
-    vi.mocked(lookup).mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
+    lookupAll.mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
     mockPage(`<script>${'x'.repeat(600_000)}</script><main>大切な説明です。</main>`, {
       'content-type': 'text/html',
     });
