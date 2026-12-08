@@ -4,6 +4,8 @@
 
 ## 1. Source of Truth and Document Status
 
+開発管理の正本は [GitHub の BUNSHIN Platform リポジトリ](https://github.com/team478a/bunshin-platform)です。チャットは一時的な作業環境として使い、開始・終了時は[開発の再開と引き継ぎ](#12-github-development-workflow)に従ってください。
+
 実装仕様の正本は次です。
 
 `docs/BUNSHIN_PLATFORM_CODEX_SPEC_V1.md`
@@ -148,3 +150,18 @@ git diff --check
 - この方針は新たな監査・制限の追加を正当化するものではない。既存の過剰な制御を修正するときも、影響する機能と必要な保護を確認し、対象を絞って変更する。
 
 方針の経緯と旧計画の扱いは`docs/DECISION_LOG.md`の2026-11-03「使いやすさと必要最小限の制御」を参照してください。
+
+## 12. GitHub Development Workflow
+
+### 作業開始時
+
+1. GitHub の最新の `main` で本書、3章の文書、対象機能の最新文書を確認する。
+2. [未完了 Issue](https://github.com/team478a/bunshin-platform/issues?q=is%3Aissue+is%3Aopen)、[未マージ PR](https://github.com/team478a/bunshin-platform/pulls?q=is%3Apr+is%3Aopen)、[`main` の最新コミット](https://github.com/team478a/bunshin-platform/commits/main/)を確認する。対象ブランチの最新コミット、レビュー・CI、既存の作業ツリーの差分も照合する。
+3. 関連 Issue と PR から前回の成果、未完了事項、優先順位とその根拠、依存関係、次の作業を把握する。進行中の作業は既存の Issue・PR を使い、新しい作業単位は必要に応じて Issue を作る。
+
+### 作業終了時・中断時
+
+1. 関連 PR を更新し、Issue、変更内容、対象コミット、検証コマンドと結果、未実施の検証、CIなどの証拠を記録する。レビュー前に中断するときは、共有可能な差分を作業ブランチに保存し、Draft PR または Issue にブランチとコミットを残す。
+2. 関連 Issue を更新し、現在の状態、未完了事項、優先順位、具体的な次の作業、再開に必要な条件を記録する。PR がある場合は相互にたどれるようにし、完了条件を満たした Issue を閉じる。
+3. 全体の進捗・優先順位が変わった場合は既存の `docs/IMPLEMENTATION_ROADMAP.md` を更新する。仕様変更は仕様書へ、重要な決定と理由は Decision Log または ADR へ、機能固有の運用・検証証跡は既存の機能文書へ記録する。実装、検証、マージ、本番反映の状態は証拠に沿って記載する。
+4. GitHub の記録だけで対象ブランチ・判断の根拠・再開時の最初の作業を特定できることを確認する。重要な仕様・判断・残作業をチャットにだけ残すこと、過去チャットを再開の前提にすること、同じ目的の管理ファイルを重複作成することを禁止する。
