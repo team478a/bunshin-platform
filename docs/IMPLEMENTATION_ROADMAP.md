@@ -1,5 +1,7 @@
 # BUNSHIN Platform 実装ロードマップ
 
+全体の進捗・優先順位はこのロードマップ、各作業の最新状態・未完了事項・次の作業は GitHub Issue、実装差分・検証結果は関連 PR から確認する。新規チャットでは [AGENTS.md の開発手順](../AGENTS.md#12-github-development-workflow)から再開し、[未完了 Issue](https://github.com/team478a/bunshin-platform/issues?q=is%3Aissue+is%3Aopen)、[未マージ PR](https://github.com/team478a/bunshin-platform/pulls?q=is%3Apr+is%3Aopen)、[`main` の最新コミット](https://github.com/team478a/bunshin-platform/commits/main/)を照合する。
+
 更新（2026-10-17）：このマナベル動的AI研修ロードマップの仕様正本は、田中が最新版として指定した本線化指示書v4と決定記録。v1〜v3は参照せず、v4で更新された項目を優先する。
 
 PR-E（対応範囲の拡大）は`docs/ai-training/MANABERU_PR_E_IMPLEMENTATION_REPORT.md`を参照。最初の提案と追加質問後の再提案に共通の提案方針を適用し、`extendedScope`がOFFならv2、ONならv3をサーバー側で選択する。実践中の相談を同じ画面のチャット表示へ統合し、既存の保護された相談画像保存を再利用する。PR-EはDraftで確認待ち。モック評価は構造・分岐の確認であり、実AI品質評価・実受講者効果・本番リリースを意味しない。
