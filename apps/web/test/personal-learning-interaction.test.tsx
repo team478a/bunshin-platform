@@ -1,5 +1,4 @@
 import { validateLearningInteractiveMaterial } from '@bunshin/application';
-import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { LearningInteraction } from '../app/s/[serviceSlug]/programs/[programEnrollmentId]/learning-request/learning-interaction';
