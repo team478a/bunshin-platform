@@ -352,6 +352,26 @@ describe('lesson generation composition', () => {
     expect(f.admit).not.toHaveBeenCalled();
     expect(f.reserve).not.toHaveBeenCalled();
   });
+  it('retains the measured cost and leaves no candidate when quality validation fails', async () => {
+    const failure = {
+      ...measurement,
+      success: false,
+      errorCategory: 'INVALID_RESPONSE',
+      validationResult: 'FAILED',
+    };
+    f.generate.mockResolvedValue({ value: null, measurement: failure, requestFinished: true });
+
+    await expect(prepareLearningLesson(actor, id, 1, id)).rejects.toMatchObject({
+      code: 'AI_PROVIDER_UNAVAILABLE',
+    });
+    expect(f.record).toHaveBeenCalledWith(
+      expect.objectContaining({ measurement: failure, requestFinished: true }),
+    );
+    expect(f.settle).toHaveBeenCalledOnce();
+    expect(f.generate).toHaveBeenCalledOnce();
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
   it('never saves output after cost recording fails and retains Provider reservation', async () => {
     f.record.mockRejectedValue(new Error('synthetic persistence failure'));
     f.cost.mockResolvedValue({ reservedCostUsdMicros: 48000n, settledAt: null });

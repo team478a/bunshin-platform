@@ -810,7 +810,13 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         fallbackUsed: false,
         occurredAt: new Date().toISOString(),
       };
-      return { ...f, requests, wish, repo, input, measurement };
+      const qualityFailure: AiCallMeasurement = {
+        ...measurement,
+        success: false,
+        validationResult: 'FAILED',
+        errorCategory: 'INVALID_RESPONSE',
+      };
+      return { ...f, requests, wish, repo, input, measurement, qualityFailure };
     }
     async function lessonFixture() {
       const f = await textOperationFixture();
@@ -2350,22 +2356,20 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(outcomes.filter((v) => v.status === 'fulfilled')).toHaveLength(1);
       expect(await client.personalLearningCallAdmission.count()).toBe(1);
     });
-    it('text operation: charges each failed retry and stops after success or a daily limit', async () => {
+    it('reserves and records both lesson attempts when quality fails and the retry succeeds', async () => {
       const f = await textOperationFixture();
-      const failed: AiCallMeasurement = {
-        ...f.measurement,
-        success: false,
-        validationResult: 'FAILED',
-        errorCategory: 'INVALID_RESPONSE',
-      };
       const first = await f.repo.admit(f.input);
+      const retry = { ...f.input, attempt: 2 };
+      await expect(f.repo.admit(retry)).rejects.toMatchObject({ code: 'CONFLICT' });
       await f.repo.record({
         operation: f.input,
         permit: first,
-        measurement: failed,
+        measurement: f.qualityFailure,
         requestFinished: true,
       });
-      const retry = { ...f.input, attempt: 2 };
+      await expect(
+        f.repo.admit({ ...retry, policy: { ...retry.policy, dailyCostLimitUsdMicros: 5599 } }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
       const second = await f.repo.admit(retry);
       await f.repo.record({
         operation: retry,
@@ -2373,20 +2377,100 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         measurement: f.measurement,
         requestFinished: true,
       });
-      expect(await client.aiUsageEvent.count({ where: { workspaceId: f.scope.workspaceId } })).toBe(
-        2,
-      );
-      await expect(f.repo.admit({ ...f.input, attempt: 3 })).rejects.toMatchObject({
-        code: 'CONFLICT',
-      });
+      for (const [index, [permit, status]] of (
+        [
+          [first, 'FAILED'],
+          [second, 'SUCCESS'],
+        ] as const
+      ).entries()) {
+        const reservation = await client.personalLearningCallAdmission.findUniqueOrThrow({
+          where: { id: permit.id },
+        });
+        expect(reservation).toMatchObject({
+          reservedCostUsdMicros: 2800n,
+          operationContext: { attempt: index + 1, requestFinished: true, costStatus: 'ESTIMATED' },
+        });
+        const usage = await client.aiUsageEvent.findFirstOrThrow({
+          where: { idempotencyKey: `personal-learning-operation:${permit.operationHash}` },
+        });
+        expect(usage).toMatchObject({ status, estimatedCostUsdMicros: 60n });
+      }
+      await expect(f.repo.admit(retry)).rejects.toMatchObject({ code: 'CONFLICT' });
       await expect(
         f.repo.admit({
           ...f.input,
           operationId: randomUUID(),
           policy: { ...f.input.policy, dailyAttemptLimit: 2 },
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     });
+
+    it('denies a third lesson attempt even with known costs and repeated quality failure', async () => {
+      const f = await textOperationFixture();
+      for (const attempt of [1, 2]) {
+        const operation = { ...f.input, attempt };
+        const permit = await f.repo.admit(operation);
+        await f.repo.record({
+          operation,
+          permit,
+          measurement: f.qualityFailure,
+          requestFinished: true,
+        });
+      }
+      await expect(f.repo.admit({ ...f.input, attempt: 3 })).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: 'lesson retry limit reached',
+      });
+      expect(await client.personalLearningCallAdmission.count()).toBe(2);
+    });
+
+    it.each([
+      {
+        reason: 'expired',
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+        expired: true,
+      },
+      {
+        reason: 'rate-limited',
+        errorCategory: 'RATE_LIMIT',
+        validationResult: 'NOT_RUN',
+        expired: false,
+      },
+      {
+        reason: 'quota unavailable',
+        errorCategory: 'PROVIDER_ERROR',
+        validationResult: 'NOT_RUN',
+        expired: false,
+      },
+    ] as const)(
+      'denies lesson retries when $reason',
+      async ({ errorCategory, validationResult, expired }) => {
+        const f = await textOperationFixture();
+        const first = await f.repo.admit(f.input);
+        await f.repo.record({
+          operation: f.input,
+          permit: first,
+          measurement: { ...f.qualityFailure, errorCategory, validationResult },
+          requestFinished: true,
+        });
+        if (expired) {
+          const row = await client.personalLearningCallAdmission.findUniqueOrThrow({
+            where: { id: first.id },
+            select: { admittedAt: true },
+          });
+          await client.personalLearningCallAdmission.update({
+            where: { id: first.id },
+            data: { admittedAt: new Date(row.admittedAt.getTime() - 91_000) },
+          });
+        }
+        await expect(f.repo.admit({ ...f.input, attempt: 2 })).rejects.toMatchObject({
+          code: 'CONFLICT',
+        });
+        expect(await client.personalLearningCallAdmission.count()).toBe(1);
+      },
+    );
+
     it('text operation: actual overspend raises the shared reservation and blocks the next call', async () => {
       const f = await textOperationFixture();
       const permit = await f.repo.admit(f.input);
