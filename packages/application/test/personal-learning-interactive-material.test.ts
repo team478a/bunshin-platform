@@ -49,13 +49,53 @@ describe('interactive learning material', () => {
   });
 
   it.each([
-    { operation: 'add', left: 12, right: 18, expected: 30 },
-    { operation: 'subtract', left: 30, right: 18, expected: 12 },
-    { operation: 'multiply', left: 3, right: 4, expected: 12 },
-  ])('accepts deterministic $operation without evaluating code', (calculation) => {
-    expect(validateLearningInteractiveMaterial({ ...sample, calculation }).calculation).toEqual(
-      calculation,
-    );
+    [{ operation: 'add', left: 1200, right: 300, expected: 1500 }, '１，５００ 円', '1,200円'],
+    [{ operation: 'subtract', left: 18, right: 30, expected: -12 }, '−12食', '12食'],
+    [{ operation: 'multiply', left: 3, right: 4, expected: 12 }, '12', '18'],
+  ])(
+    'matches deterministic arithmetic to the selected answer (%j)',
+    (calculation, correct, wrong) => {
+      const material = validateLearningInteractiveMaterial({
+        ...sample,
+        calculation,
+        options: [
+          { ...sample.options[0], label: correct },
+          { ...sample.options[1], label: wrong },
+        ],
+      });
+      expect(material.calculation).toEqual(calculation);
+      expect(evaluateLearningInteractiveChoice(material, 'twelve').correct).toBe(true);
+      expect(evaluateLearningInteractiveChoice(material, 'eighteen').correct).toBe(false);
+    },
+  );
+
+  it.each([
+    ['valid arithmetic but the wrong answer selected', sample.options, 'eighteen'],
+    [
+      'neither choice matches the expected value',
+      [{ ...sample.options[0], label: '13食' }, sample.options[1]],
+      'twelve',
+    ],
+    [
+      'duplicate amount with a different notation',
+      [sample.options[0], { ...sample.options[1], label: '+１２食' }],
+      'twelve',
+    ],
+    ['mixed units', [sample.options[0], { ...sample.options[1], label: '18箱' }], 'twelve'],
+    [
+      'malformed digit grouping',
+      [sample.options[0], { ...sample.options[1], label: '1,8食' }],
+      'twelve',
+    ],
+    [
+      'ambiguous numeric label',
+      [sample.options[0], { ...sample.options[1], label: '18食か20食' }],
+      'twelve',
+    ],
+  ])('rejects numeric choices with %s', (_label, options, correctOptionId) => {
+    expect(() =>
+      validateLearningInteractiveMaterial({ ...sample, options, correctOptionId }),
+    ).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
   });
 
   it.each([

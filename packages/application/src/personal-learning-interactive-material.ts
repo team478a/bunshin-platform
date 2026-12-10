@@ -89,7 +89,7 @@ function normalizedLabel(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function unique(values: string[]): void {
+function unique(values: (string | number)[]): void {
   if (new Set(values).size !== values.length) invalidMaterial();
 }
 
@@ -106,7 +106,28 @@ function calculation(value: unknown): NonNullable<LearningInteractiveMaterial['c
   return { operation, left, right, expected };
 }
 
-/** Checks data shape, referential integrity and declared arithmetic. */
+function numericChoice(label: string): { amount: number; unit: string } {
+  const normalized = label.normalize('NFKC').trim().replace(/^−/, '-');
+  const match = /^([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+))\s*([\p{L}%°]+)?$/u.exec(normalized);
+  if (!match?.[1]) return invalidMaterial();
+  return { amount: integer(Number(match[1].replaceAll(',', ''))), unit: match[2] ?? '' };
+}
+
+function validateCalculationChoices(
+  options: LearningInteractiveMaterial['options'],
+  correctOptionId: string,
+  expected: number,
+): void {
+  const choices = options.map(({ id, label }) => ({ id, ...numericChoice(label) }));
+  unique(choices.map(({ amount }) => amount));
+  if (
+    new Set(choices.map(({ unit }) => unit)).size !== 1 ||
+    choices.find(({ amount }) => amount === expected)?.id !== correctOptionId
+  )
+    invalidMaterial();
+}
+
+/** Checks data shape, referential integrity and the arithmetic behind the selected answer. */
 export function validateLearningInteractiveMaterial(value: unknown): LearningInteractiveMaterial {
   const input = record(
     value,
@@ -146,6 +167,11 @@ export function validateLearningInteractiveMaterial(value: unknown): LearningInt
   unique(options.map((option) => normalizedLabel(option.label)));
   const correctOptionId = optionId(input.correctOptionId);
   if (!options.some((option) => option.id === correctOptionId)) return invalidMaterial();
+  const verifiedCalculation = Object.hasOwn(input, 'calculation')
+    ? calculation(input.calculation)
+    : null;
+  if (verifiedCalculation)
+    validateCalculationChoices(options, correctOptionId, verifiedCalculation.expected);
   return {
     version: input.version,
     format: member(input.format, LEARNING_INTERACTIVE_FORMATS),
@@ -160,7 +186,7 @@ export function validateLearningInteractiveMaterial(value: unknown): LearningInt
     correctOptionId,
     criterion: text(input.criterion, 320),
     ...(Object.hasOwn(input, 'hint') ? { hint: text(input.hint, 320) } : {}),
-    ...(Object.hasOwn(input, 'calculation') ? { calculation: calculation(input.calculation) } : {}),
+    ...(verifiedCalculation ? { calculation: verifiedCalculation } : {}),
   };
 }
 

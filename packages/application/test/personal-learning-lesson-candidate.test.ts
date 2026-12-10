@@ -81,6 +81,21 @@ describe('versioned learning proposal', () => {
       }),
     ).toThrow();
   });
+  it('rejects a candidate that would mark a wrong numeric choice as correct', () => {
+    const numerical = {
+      ...interaction,
+      calculation: { operation: 'add', left: 10, right: 1, expected: 11 },
+    };
+    expect(
+      validateLearningLessonProposal({ ...ready, interaction: numerical }).interaction,
+    ).toEqual(numerical);
+    expect(() =>
+      validateLearningLessonProposal({
+        ...ready,
+        interaction: { ...numerical, correctOptionId: 'early' },
+      }),
+    ).toThrow();
+  });
   it('does not attach runnable material to a question-only proposal', () => {
     expect(() =>
       validateLearningLessonProposal({
