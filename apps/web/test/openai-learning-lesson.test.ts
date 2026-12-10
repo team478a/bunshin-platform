@@ -67,19 +67,21 @@ describe('lesson Provider', () => {
         correctOptionId: 'original',
         criterion: '根拠にある時刻を採用する',
       };
-      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
         const response = {
           ...proposal,
           interaction: { ...interaction, hint: null, calculation: null },
         };
-        return Response.json(
-          provider === 'openai'
-            ? raw(response)
-            : {
-                modelVersion: model,
-                candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }],
-                usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
-              },
+        return Promise.resolve(
+          Response.json(
+            provider === 'openai'
+              ? raw(response)
+              : {
+                  modelVersion: model,
+                  candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }],
+                  usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
+                },
+          ),
         );
       });
       const result = await generateLearningLesson({
@@ -94,7 +96,9 @@ describe('lesson Provider', () => {
       });
       expect(result.value?.interaction).toEqual(interaction);
       expect(result.measurement).toMatchObject({ provider, success: true });
-      const payload: unknown = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+      const wireBody = fetcher.mock.calls[0]?.[1]?.body;
+      if (typeof wireBody !== 'string') throw new Error('missing provider request body');
+      const payload: unknown = JSON.parse(wireBody);
       const schema = {
         required: expect.arrayContaining(['interaction']),
         properties: { interaction: { anyOf: expect.any(Array) } },
@@ -110,7 +114,9 @@ describe('lesson Provider', () => {
   it('allows a text choice for an initial lesson and rejects it on recovery', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
-      .mockImplementation(async () => Response.json(raw({ ...proposal, interaction: null })));
+      .mockImplementation(() =>
+        Promise.resolve(Response.json(raw({ ...proposal, interaction: null }))),
+      );
     const options = {
       apiKey: 'synthetic',
       model: 'gpt-5.6-terra',

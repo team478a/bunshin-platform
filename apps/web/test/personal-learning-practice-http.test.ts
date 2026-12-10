@@ -48,10 +48,11 @@ vi.mock('../src/services/personal-learning-lesson-candidate', () => ({
   interactiveLessonAdmitted: f.interactiveAllowed,
 }));
 vi.mock('../src/services/personal-learning-extended-scope', () => ({
-  resolvePersonalLearningOfferContext: async () => ({
-    offerPolicy: 'AI_SKILL_V1',
-    serviceProgramId: 'program',
-  }),
+  resolvePersonalLearningOfferContext: () =>
+    Promise.resolve({
+      offerPolicy: 'AI_SKILL_V1',
+      serviceProgramId: 'program',
+    }),
 }));
 import { learningPracticeResponse } from '../src/http/personal-learning-practice';
 const id = '11111111-1111-4111-8111-111111111111';
