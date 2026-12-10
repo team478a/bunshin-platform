@@ -11,6 +11,23 @@ const ready = {
   evidence: ['修正前後の見出し'],
   criteria: ['目的に合う変更を説明できる'],
 };
+const interaction = {
+  version: 'LEARNING_INTERACTIVE_V1',
+  format: 'EVIDENCE_COMPARE',
+  difficulty: 'STANDARD',
+  estimatedMinutes: 3,
+  title: '案内文を照合する',
+  objective: ready.outcome,
+  scenario: '練習用の原票を用います',
+  sources: [{ label: '原票', text: '確定時刻は11時です' }],
+  question: '案内文の時刻は？',
+  options: [
+    { id: 'confirmed', label: '11時', feedback: '原票と一致します' },
+    { id: 'early', label: '10時', feedback: '原票と異なります' },
+  ],
+  correctOptionId: 'confirmed',
+  criterion: '原票に沿って時間を直す',
+};
 describe('versioned learning proposal', () => {
   it.each([
     ['lesson-simple-start-v1', true],
@@ -53,6 +70,33 @@ describe('versioned learning proposal', () => {
   ])('rejects invalid or overclaiming structure %#', (v) =>
     expect(() => validateLearningLessonProposal(v)).toThrow(),
   );
+  it('preserves a validated interaction only with the same goal', () => {
+    expect(validateLearningLessonProposal({ ...ready, interaction }).interaction).toEqual(
+      interaction,
+    );
+    expect(() =>
+      validateLearningLessonProposal({
+        ...ready,
+        interaction: { ...interaction, objective: '異なる目標' },
+      }),
+    ).toThrow();
+  });
+  it('does not attach runnable material to a question-only proposal', () => {
+    expect(() =>
+      validateLearningLessonProposal({
+        status: 'NEEDS_CONTEXT',
+        reason: '根拠を確認する',
+        questions: ['確認する資料は？'],
+        outcome: '',
+        explanation: '',
+        example: '',
+        practice: [],
+        evidence: [],
+        criteria: [],
+        interaction,
+      }),
+    ).toThrow();
+  });
   it('clones mutable AI input', () => {
     const value = validateLearningLessonProposal(ready);
     value.practice.push('another');

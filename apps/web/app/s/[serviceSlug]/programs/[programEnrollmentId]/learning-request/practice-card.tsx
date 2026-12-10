@@ -16,6 +16,8 @@ import type {
   PersonalLearningPracticeState,
   SavedLearningLessonCandidate,
 } from '@bunshin/application';
+import { LearningInteraction } from './learning-interaction';
+
 // Only the current tab holds edits before the learner explicitly saves.
 const subscribeToNoExternalDrafts = () => () => {};
 const emptyDraft = () => null;
@@ -250,6 +252,12 @@ export function LearningPracticeCard({
           </ol>
           <p>結果の確認方法：{current.candidate.proposal.evidence.join('／')}</p>
           <p>今回の評価基準：{current.candidate.proposal.criteria.join('／')}</p>
+          {current.candidate.proposal.interaction && (
+            <LearningInteraction
+              key={current.candidate.id}
+              material={current.candidate.proposal.interaction}
+            />
+          )}
           {!simpleStart && current.note && (
             <div>
               <h3>前回の記録</h3>
