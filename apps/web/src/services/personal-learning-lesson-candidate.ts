@@ -7,6 +7,7 @@ import {
   MANABERU_SIMPLE_LESSON_PROMPT_SUFFIX,
   ADAPTIVE_LEARNING_PROMPT_SUFFIX,
   parsePersonalLearningCallAdmissionPolicy,
+  readManaberuStagingEvaluation,
   reservePersonalLearningCallCost,
   type PersonalLearningActor,
 } from '@bunshin/application';
@@ -31,7 +32,10 @@ function lessonAdmission(actor: PersonalLearningActor) {
     const configuration: unknown = JSON.parse(
       process.env['PERSONAL_LEARNING_LESSON_ADMISSION'] ?? 'null',
     );
-    const policy = parsePersonalLearningCallAdmissionPolicy(configuration);
+    const evaluation = readManaberuStagingEvaluation(process.env, new Date());
+    const policy = evaluation
+      ? { ...evaluation.policy, lessonOutput: 'INTERACTIVE_V1' as const }
+      : parsePersonalLearningCallAdmissionPolicy(configuration);
     return policy?.workspaceId === actor.scope.workspaceId && policy.groupId === actor.scope.groupId
       ? policy
       : null;

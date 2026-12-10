@@ -1,3 +1,4 @@
+import { ApplicationError } from '@bunshin/shared';
 import { parseAiTokenPricingRegistry, type AiTokenPricing } from './ai-call-observability';
 
 /** Explicit server configuration. No permissive fallback or provider credentials. */
@@ -69,6 +70,33 @@ export function parsePersonalLearningCallAdmissionPolicy(
   const provider = v.provider ?? 'openai';
   if (provider !== 'openai' && provider !== 'google') return null;
   return Object.freeze({ ...v, provider }) as PersonalLearningCallAdmissionPolicy;
+}
+
+export const MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS = 5_000_000;
+
+export function readManaberuStagingEvaluation(
+  environment: Readonly<Record<string, string | undefined>>,
+  now: Date,
+) {
+  const started = environment['MANABERU_STAGING_EVALUATION_STARTED_AT'];
+  if (!started || environment['APP_ENV'] !== 'staging' || environment['VERCEL_ENV'] !== 'preview')
+    return null;
+  const startedAt = new Date(started);
+  const elapsed = now.getTime() - startedAt.getTime();
+  let policy: PersonalLearningCallAdmissionPolicy | null = null;
+  try {
+    policy = parsePersonalLearningCallAdmissionPolicy(
+      JSON.parse(environment['PERSONAL_LEARNING_LESSON_ADMISSION'] ?? 'null'),
+    );
+  } catch {
+    // A partial deployment configuration cannot enable a paid evaluation.
+  }
+  if (!policy || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 86_400_000)
+    throw new ApplicationError(
+      'CONFIGURATION_ERROR',
+      'staging evaluation authorization unavailable',
+    );
+  return { startedAt, policy };
 }
 
 export type PersonalLearningCallCostReservation = Readonly<{

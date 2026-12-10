@@ -2638,6 +2638,52 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       expect(await client.personalLearningCallAdmission.count()).toBe(1);
     });
+    it('disallows a new reservation when the dedicated staging evaluation has spent its cumulative budget', async () => {
+      const f = await textOperationFixture();
+      const operation = {
+        ...f.input,
+        policy: { ...f.input.policy, dailyCostLimitUsdMicros: 10_000_000 },
+      };
+      const keys = [
+        'APP_ENV',
+        'VERCEL_ENV',
+        'MANABERU_STAGING_EVALUATION_STARTED_AT',
+        'PERSONAL_LEARNING_LESSON_ADMISSION',
+      ] as const;
+      const previous = keys.map((key) => [key, process.env[key]] as const);
+      try {
+        process.env['APP_ENV'] = 'staging';
+        process.env['VERCEL_ENV'] = 'preview';
+        process.env['MANABERU_STAGING_EVALUATION_STARTED_AT'] = new Date(
+          Date.now() - 60_000,
+        ).toISOString();
+        process.env['PERSONAL_LEARNING_LESSON_ADMISSION'] = JSON.stringify(operation.policy);
+        const first = await f.repo.admit(operation);
+        await f.repo.record({
+          operation,
+          permit: first,
+          measurement: f.measurement,
+          requestFinished: true,
+        });
+        await client.personalLearningCallAdmission.update({
+          where: { id: first.id },
+          data: { reservedCostUsdMicros: 4_999_999n },
+        });
+        await expect(
+          f.repo.admit({ ...operation, operationId: randomUUID() }),
+        ).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+          message: 'staging evaluation budget reached',
+        });
+        expect(await client.personalLearningCallAdmission.count()).toBe(1);
+      } finally {
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
     it('text operation: missing price and daily reservation overflow do not create permits', async () => {
       const f = await textOperationFixture();
       await expect(f.repo.admit({ ...f.input, pricingRegistry: [] })).rejects.toThrow();
