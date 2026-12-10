@@ -9,6 +9,7 @@ export type PersonalLearningCallAdmissionPolicy = Readonly<{
   maxConcurrent: number;
   model: string;
   provider?: 'openai' | 'google';
+  lessonOutput?: 'INTERACTIVE_V1';
   maxRequestBytes: number;
   maxOutputTokens: number;
   dailyCostLimitUsdMicros: number;
@@ -30,11 +31,11 @@ export function parsePersonalLearningCallAdmissionPolicy(
     'maxOutputTokens',
     'dailyCostLimitUsdMicros',
   ];
-  const extendedKeys = [...keys, 'provider'];
+  const extendedKeys = [...keys, 'provider', 'lessonOutput'];
   if (
-    (Object.keys(v).length !== keys.length && Object.keys(v).length !== extendedKeys.length) ||
     keys.some((key) => !Object.hasOwn(v, key)) ||
-    Object.keys(v).some((key) => !extendedKeys.includes(key))
+    Object.keys(v).some((key) => !extendedKeys.includes(key)) ||
+    (Object.hasOwn(v, 'lessonOutput') && v.lessonOutput !== 'INTERACTIVE_V1')
   )
     return null;
   for (const key of ['workspaceId', 'groupId', 'serviceProgramId']) {

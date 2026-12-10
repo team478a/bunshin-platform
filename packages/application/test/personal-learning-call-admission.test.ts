@@ -33,6 +33,7 @@ describe('Pilot admission policy', () => {
     { ...policy, model: ' secret ' },
     { ...policy, workspaceId: 'other' },
     { ...policy, provider: 'unknown' },
+    { ...policy, lessonOutput: 'UNKNOWN' },
   ])('fails closed for invalid configuration', (input) => {
     expect(parsePersonalLearningCallAdmissionPolicy(input)).toBeNull();
   });
@@ -43,6 +44,11 @@ describe('Pilot admission policy', () => {
       provider: 'google',
       model: policy.model,
     });
+  });
+  it('permits an explicit interactive lesson contract without changing budget fields', () => {
+    expect(
+      parsePersonalLearningCallAdmissionPolicy({ ...policy, lessonOutput: 'INTERACTIVE_V1' }),
+    ).toEqual({ ...policy, provider: 'openai', lessonOutput: 'INTERACTIVE_V1' });
   });
   it('reserves the conservative request ceiling with the current exact price', () => {
     expect(

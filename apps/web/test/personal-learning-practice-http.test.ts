@@ -11,6 +11,8 @@ const f = vi.hoisted(() => ({
   submit: vi.fn(),
   enqueue: vi.fn(),
   createNext: vi.fn(),
+  createRecovery: vi.fn(),
+  interactiveAllowed: vi.fn(),
   confirmCandidate: vi.fn(),
   prepareLesson: vi.fn(),
 }));
@@ -29,6 +31,7 @@ vi.mock('@bunshin/database', () => ({
     recordPracticeNote = f.note;
     recordPracticeFeedback = f.feedback;
     createNextPracticeRequest = f.createNext;
+    createRecoveryPracticeRequest = f.createRecovery;
   },
   PrismaLearningCandidateRepository: class {
     confirm = f.confirmCandidate;
@@ -42,6 +45,13 @@ vi.mock('../src/services/ai-training-evaluation-queue', () => ({
 }));
 vi.mock('../src/services/personal-learning-lesson-candidate', () => ({
   prepareLearningLesson: f.prepareLesson,
+  interactiveLessonAdmitted: f.interactiveAllowed,
+}));
+vi.mock('../src/services/personal-learning-extended-scope', () => ({
+  resolvePersonalLearningOfferContext: async () => ({
+    offerPolicy: 'AI_SKILL_V1',
+    serviceProgramId: 'program',
+  }),
 }));
 import { learningPracticeResponse } from '../src/http/personal-learning-practice';
 const id = '11111111-1111-4111-8111-111111111111';
@@ -83,6 +93,8 @@ describe('dynamic practice HTTP', () => {
     f.submit.mockResolvedValue({ outcome: 'SUBMITTED', answer: { id }, eventId: id });
     f.enqueue.mockResolvedValue(undefined);
     f.createNext.mockResolvedValue({ id, revision: 2 });
+    f.createRecovery.mockResolvedValue({ id, revision: 2 });
+    f.interactiveAllowed.mockReturnValue(false);
     f.confirmCandidate.mockResolvedValue({ id, confirmedAt: new Date().toISOString() });
     f.prepareLesson.mockResolvedValue({ id });
   });
@@ -187,6 +199,26 @@ describe('dynamic practice HTTP', () => {
       operationId,
     );
   });
+  it('generates recovery inside the authorized existing practice only when enabled', async () => {
+    const body = { action: 'RECOVERY_PROPOSAL', assignmentId: id, operationId: id };
+    expect((await learningPracticeResponse(post(body), 'manaberu-style', 'e')).status).toBe(404);
+    expect(f.createRecovery).not.toHaveBeenCalled();
+    expect(f.prepareLesson).not.toHaveBeenCalled();
+
+    f.interactiveAllowed.mockReturnValue(true);
+    expect((await learningPracticeResponse(post(body), 'manaberu-style', 'e')).status).toBe(200);
+    const actor = { actorUserId: 'user', scope: {} };
+    expect(f.interactiveAllowed).toHaveBeenLastCalledWith(actor, 'program');
+    expect(f.createRecovery).toHaveBeenCalledExactlyOnceWith({
+      actor,
+      assignmentId: id,
+      operationId: id,
+    });
+    expect(f.prepareLesson).toHaveBeenCalledExactlyOnceWith(actor, id, 2, id, true, true);
+    expect(f.createNext).not.toHaveBeenCalled();
+    expect(f.start).not.toHaveBeenCalled();
+  });
+
   it('confirms the saved next-step candidate without regenerating it', async () => {
     expect(
       (

@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { ApplicationError } from '@bunshin/shared';
 import {
   PERSONAL_LEARNING_CONVERSATION_VERSION,
+  PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX,
   validatePersonalLearningTextOperation,
   validateAiCallMeasurement,
   estimateAiCallCost,
@@ -458,6 +459,13 @@ export class PrismaPersonalLearningTextOperationRepository
           });
           if (wish?.id !== input.requestId || wish.revision !== input.expectedRequestRevision)
             throw new ApplicationError('CONFLICT', 'learning wish changed');
+          if (
+            input.operationKind === 'LESSON_GENERATION' &&
+            wish.idempotencyKey.startsWith(PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX) &&
+            (!(await this.policy(tx, input.actor)).allowed ||
+              !(await this.recoverySource(tx, input.actor, wish)))
+          )
+            throw new ApplicationError('CONFLICT', 'recovery evidence changed');
           if (input.operationKind === 'PERSONA_INFERENCE') {
             const profile = await tx.personalLearningPersonaProfile.findFirst({
               where: {

@@ -1515,7 +1515,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         'USE_SPREADSHEET',
       ]);
       const text = '見出しを一か所、自分で直しました。';
-      const submitted = await answers.submit({
+      const evidence = {
         workspaceId: f.scope.workspaceId,
         groupId: f.scope.groupId,
         actorUserId: f.actor.actorUserId,
@@ -1523,7 +1523,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         missionAssignmentId: first.assignmentId,
         answer: text,
         practiceEvidence: {
-          kind: 'TEXT',
+          kind: 'TEXT' as const,
           content: text,
           expectedRevision: 0,
           candidateId: first.candidate.id,
@@ -1531,8 +1531,157 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         },
         idempotencyKey: randomUUID(),
         occurredAt: now,
-      });
+      };
+      const proposalInput = {
+        actor: f.actor,
+        assignmentId: first.assignmentId,
+        operationId: randomUUID(),
+      };
+      let recoveryOperation: PersonalLearningTextOperation | undefined;
+      if (interactive && first.candidate.proposal.status === 'READY') {
+        const preliminary = await answers.submit(evidence);
+        if (preliminary.outcome !== 'SUBMITTED') throw new Error('first evidence not saved');
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+        const review = {
+          state: 'FOLLOW_UP',
+          observed: ['見出しを直した'],
+          notEstablished: ['見出しを並べ替えた理由'],
+          feedback: '理由を確認します。',
+          nextAction: '順番を選んだ理由も書いてください。',
+        };
+        const evaluation = {
+          schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
+          candidateId: first.candidate.id,
+          materialVersion: 1,
+          revision: 1,
+          kind: 'TEXT',
+          review,
+        };
+        await client.trainingMissionAnswer.update({
+          where: { id: preliminary.answer.id },
+          data: {
+            evaluationStatus: 'READY',
+            evaluation: { ...evaluation, candidateId: randomUUID() },
+            evaluatedAt: now,
+          },
+        });
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+        await client.trainingMissionAnswer.update({
+          where: { id: preliminary.answer.id },
+          data: { evaluation },
+        });
+        await expect(f.practice.createNextPracticeRequest(proposalInput)).rejects.toMatchObject({
+          code: 'CONFLICT',
+        });
+        const recovery = await f.practice.createRecoveryPracticeRequest(proposalInput);
+        expect(recovery.originalText).toEqual(first.candidate.originalText);
+        expect(recovery.currentPosition).toContain('【復習・同じ学習目標】');
+        expect(recovery.currentPosition).toContain(first.candidate.proposal.outcome);
+        expect(recovery.currentPosition).toContain('見出しを並べ替えた理由');
+        expect(recovery.currentPosition).toContain('案内の順番を整理する。');
+        expect(recovery.currentPosition?.length).toBeLessThanOrEqual(500);
+        await expect(
+          f.practice.createRecoveryPracticeRequest({ ...proposalInput, operationId: randomUUID() }),
+        ).resolves.toEqual(recovery);
+        await expect(
+          f.candidates.readLessonRequest(f.actor, recovery.id, recovery.revision),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(
+          f.candidates.readLessonRequest(f.actor, recovery.id, recovery.revision, true),
+        ).resolves.toMatchObject({
+          ...recovery,
+          previousInteraction: first.candidate.proposal.interaction,
+          previousOutcome: first.candidate.proposal.outcome,
+        });
+        const original = first.candidate.proposal.interaction;
+        if (!original) throw new Error('interaction fixture missing');
+        recoveryOperation = {
+          ...f.operation,
+          operationId: randomUUID(),
+          requestId: recovery.id,
+          expectedRequestRevision: recovery.revision,
+        };
+        const permit = await f.repo.admit(recoveryOperation);
+        await f.repo.record({
+          operation: recoveryOperation,
+          permit,
+          measurement: f.measurement,
+          requestFinished: true,
+        });
+        const recoveryInput = {
+          ...f.input,
+          request: recovery,
+          usageKey: `personal-learning-operation:${permit.operationHash}`,
+        };
+        await expect(
+          f.candidates.save({ ...recoveryInput, proposal: first.candidate.proposal }, true),
+        ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        const supportingCandidate = await f.candidates.save(
+          {
+            ...recoveryInput,
+            proposal: {
+              ...first.candidate.proposal,
+              interaction: {
+                ...original,
+                format: 'EVIDENCE_COMPARE',
+                difficulty: 'GUIDED',
+                scenario: '新しい申込案内の見出しを確認する。',
+                question: '二つの資料を比べて先頭の見出しを決めるには何を確認するか。',
+              },
+            },
+          },
+          true,
+        );
+        expect(await f.candidates.readCandidate(f.actor)).toBeNull();
+        expect(await f.candidates.readCandidate(f.actor, true)).toEqual(supportingCandidate);
+        expect((await f.practice.readPractice(f.actor)).current).toMatchObject({
+          assignmentId: first.assignmentId,
+          candidate: { id: first.candidate.id },
+          nextCandidate: null,
+          recoveryCandidate: supportingCandidate,
+          planRevision: 1,
+        });
+        const forgedStart = {
+          actor: f.actor,
+          requestId: recovery.id,
+          requestRevision: recovery.revision,
+          candidateId: supportingCandidate.id,
+        };
+        await expect(f.candidates.confirm(forgedStart)).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(
+          f.practice.startPractice({ ...forgedStart, previousAssignmentId: first.assignmentId }),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+      }
+      const submitted = await answers.submit(
+        interactive
+          ? {
+              ...evidence,
+              idempotencyKey: randomUUID(),
+              practiceEvidence: { ...evidence.practiceEvidence, expectedRevision: 1 },
+            }
+          : evidence,
+      );
       if (submitted.outcome !== 'SUBMITTED') throw new Error('evidence not saved');
+      if (interactive) {
+        expect((await f.practice.readPractice(f.actor)).current?.recoveryCandidate).toBeNull();
+        if (!recoveryOperation) throw new Error('recovery operation fixture missing');
+        await expect(
+          f.repo.admit({ ...recoveryOperation, operationId: randomUUID() }),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+      }
       await client.trainingMissionAnswer.update({
         where: { id: submitted.answer.id },
         data: {
@@ -1541,7 +1690,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
             schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
             candidateId: first.candidate.id,
             materialVersion: 1,
-            revision: 1,
+            revision: interactive ? 2 : 1,
             kind: 'TEXT',
             review: {
               state: 'CURRENT_STEP_EVIDENCE',
@@ -1561,7 +1710,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       expect(nextRequestContext).toMatchObject({
         originalText: first.candidate.originalText,
-        revision: first.candidate.requestRevision + 1,
+        revision: first.candidate.requestRevision + (interactive ? 2 : 1),
       });
       expect(nextRequestContext.currentPosition).toContain('前の実践で確認できた点');
       expect(nextRequestContext.currentPosition).toContain('本人の練習への要望');

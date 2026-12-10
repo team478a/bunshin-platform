@@ -20,6 +20,7 @@ vi.mock('@bunshin/database', () => ({
   prisma: { personalLearningCallAdmission: { findUnique: f.cost } },
   PrismaLearningCandidateRepository: class {
     readCandidate = f.prior;
+    readLessonRequest = f.request;
     save = f.save;
   },
   PrismaPersonalLearningRequestRepository: class {
@@ -51,6 +52,7 @@ vi.mock('../src/services/personal-learning-extended-scope', () => ({
   resolvePersonalLearningExtendedScope: f.extendedScope,
   resolvePersonalLearningOfferContext: async (...args: unknown[]) => ({
     offerPolicy: 'AI_SKILL_V1',
+    serviceProgramId: id,
     browserMaterials: f.browserMaterials(),
     extendedScope: await f.extendedScope(...args),
   }),
@@ -352,6 +354,68 @@ describe('lesson generation composition', () => {
     expect(f.admit).not.toHaveBeenCalled();
     expect(f.reserve).not.toHaveBeenCalled();
   });
+  it('opts into interactive output and retries a measured quality failure exactly once', async () => {
+    const admission = JSON.parse(process.env['PERSONAL_LEARNING_LESSON_ADMISSION']!) as object;
+    vi.stubEnv(
+      'PERSONAL_LEARNING_LESSON_ADMISSION',
+      JSON.stringify({ ...admission, lessonOutput: 'INTERACTIVE_V1' }),
+    );
+    f.admit.mockResolvedValueOnce({
+      id,
+      operationHash: 'f'.repeat(64),
+      maxRequestBytes: 16000,
+      maxOutputTokens: 2000,
+    });
+    f.generate.mockResolvedValueOnce({
+      value: null,
+      requestFinished: true,
+      measurement: {
+        ...measurement,
+        success: false,
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+      },
+    });
+
+    await expect(prepareLearningLesson(actor, id, 1, id)).resolves.toEqual({ id: 'candidate' });
+    expect(f.admit).toHaveBeenNthCalledWith(1, expect.objectContaining({ attempt: 1 }));
+    expect(f.admit).toHaveBeenNthCalledWith(2, expect.objectContaining({ attempt: 2 }));
+    expect(f.record).toHaveBeenCalledTimes(2);
+    expect(f.settle).toHaveBeenCalledTimes(2);
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(f.generate).toHaveBeenCalledWith(expect.objectContaining({ interactiveOutput: true }));
+    expect(f.save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
+        promptVersion: expect.stringMatching(/-interactive-v1$/),
+      }),
+    );
+  });
+
+  it('stops after two failed outputs and never saves a candidate', async () => {
+    const admission = JSON.parse(process.env['PERSONAL_LEARNING_LESSON_ADMISSION']!) as object;
+    vi.stubEnv(
+      'PERSONAL_LEARNING_LESSON_ADMISSION',
+      JSON.stringify({ ...admission, lessonOutput: 'INTERACTIVE_V1' }),
+    );
+    f.generate.mockResolvedValue({
+      value: null,
+      requestFinished: true,
+      measurement: {
+        ...measurement,
+        success: false,
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+      },
+    });
+    await expect(prepareLearningLesson(actor, id, 1, id)).rejects.toMatchObject({
+      code: 'AI_PROVIDER_UNAVAILABLE',
+    });
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(f.record).toHaveBeenCalledTimes(2);
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
   it('retains the measured cost and leaves no candidate when quality validation fails', async () => {
     const failure = {
       ...measurement,
