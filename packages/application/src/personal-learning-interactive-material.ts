@@ -45,7 +45,7 @@ function invalidMaterial(): never {
 
 function record(value: unknown, required: string[], optional: string[] = []) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return invalidMaterial();
-  const prototype = Object.getPrototypeOf(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return invalidMaterial();
   const allowed = new Set([...required, ...optional]);
   if (!required.every((key) => Object.hasOwn(value, key))) return invalidMaterial();
