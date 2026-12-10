@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { validateLearningLessonProposal } from '@bunshin/application';
 const f = vi.hoisted(() => ({
   request: vi.fn(),
   prior: vi.fn(),
@@ -78,6 +79,19 @@ const proposal = {
   evidence: ['見出し'],
   criteria: ['希望に合う'],
 };
+const measurement = {
+  provider: 'openai',
+  model,
+  inputTokens: 100,
+  outputTokens: 50,
+  cachedInputTokens: 0,
+  latencyMs: 10,
+  success: true,
+  errorCategory: null,
+  validationResult: 'PASSED',
+  fallbackUsed: false,
+  occurredAt: new Date().toISOString(),
+} as const;
 describe('lesson generation composition', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -151,19 +165,7 @@ describe('lesson generation composition', () => {
     ]);
     f.generate.mockResolvedValue({
       value: proposal,
-      measurement: {
-        provider: 'openai',
-        model,
-        inputTokens: 100,
-        outputTokens: 50,
-        cachedInputTokens: 0,
-        latencyMs: 10,
-        success: true,
-        errorCategory: null,
-        validationResult: 'PASSED',
-        fallbackUsed: false,
-        occurredAt: new Date().toISOString(),
-      },
+      measurement,
       requestFinished: true,
     });
   });
@@ -236,6 +238,103 @@ describe('lesson generation composition', () => {
       expect.objectContaining({
         promptVersion: expect.stringMatching(/-intent-v1-adaptive-practice-v1$/),
         proposal: expect.objectContaining({ intentAnalysis }),
+      }),
+    );
+  });
+
+  it.each([
+    {
+      role: '営業',
+      deviceType: 'PC',
+      experienceDescription: '提案後の顧客応対を担当。AIは初めて。',
+      source: '物流から回答した出荷可否',
+      draft: '先方が希望する納期を確約する',
+      decision: '確約せず、回答する日を伝える',
+      criterion: '承認された日程だけを確約する',
+      format: 'DIALOGUE',
+    },
+    {
+      role: '経理',
+      deviceType: 'PC',
+      experienceDescription: '消込を担当。AIも照合に使っている。',
+      source: '入金明細と2件の請求書',
+      draft: '差額の理由を手数料と断定する',
+      decision: '差額を記録し、手数料の根拠を確認する',
+      criterion: '入金の確認と費目の確定を区別する',
+      format: 'SIMULATION',
+    },
+    {
+      role: '飲食店',
+      deviceType: 'SMARTPHONE',
+      experienceDescription: 'スマートフォンで予約と当日の仕込みを管理。',
+      source: '確定予約一覧と追加分の問い合わせ',
+      draft: '問い合わせ分をすべて確定数に加える',
+      decision: '確定数と追加希望を別々に集計する',
+      criterion: '確定分と仮の不足数を区別する',
+      format: 'EVIDENCE_COMPARE',
+    },
+  ])('passes the $role evidence and saves a validated mock follow-up', async (profile) => {
+    const request = {
+      id,
+      revision: 2,
+      originalText: 'AIの下書きを根拠と照合する',
+      deviceType: profile.deviceType,
+      toolDescription: 'AIチャット',
+      experienceDescription: profile.experienceDescription,
+      currentPosition: `前回の根拠: ${profile.source}。次の実践形式の参考: 応用`,
+      createdAt: '2026-10-13T00:00:00Z',
+    };
+    const interactiveProposal = validateLearningLessonProposal({
+      ...proposal,
+      outcome: profile.criterion,
+      practice: [profile.decision],
+      evidence: [profile.source],
+      criteria: [profile.criterion],
+      interaction: {
+        version: 'LEARNING_INTERACTIVE_V1',
+        format: profile.format,
+        difficulty: 'CHALLENGE',
+        estimatedMinutes: 6,
+        title: `${profile.role}の判断練習`,
+        objective: profile.criterion,
+        scenario: profile.experienceDescription,
+        sources: [{ label: '確認する資料', text: profile.source }],
+        question: '確認後に取る行動を選ぶ',
+        options: [
+          { id: 'review', label: profile.decision, feedback: profile.criterion },
+          { id: 'assume', label: profile.draft, feedback: '確定情報を見直してください。' },
+        ],
+        correctOptionId: 'review',
+        criterion: profile.criterion,
+      },
+    });
+    f.request.mockResolvedValue(request);
+    f.generate.mockResolvedValue({
+      value: interactiveProposal,
+      measurement,
+      requestFinished: true,
+    });
+
+    await expect(prepareLearningLesson(actor, id, 2, id)).resolves.toEqual({ id: 'candidate' });
+    expect(f.generate).toHaveBeenCalledOnce();
+    const call = f.generate.mock.calls[0]?.[0] as { body: string };
+    const envelope = JSON.parse(call.body) as { input: { role: string; content: string }[] };
+    const learnerInput = envelope.input.find(({ role }) => role === 'user');
+    if (!learnerInput) throw new Error('missing learner input');
+    const context: unknown = JSON.parse(learnerInput.content);
+    expect(context).toMatchObject({
+      originalText: request.originalText,
+      deviceType: request.deviceType,
+      experienceDescription: request.experienceDescription,
+      currentPosition: request.currentPosition,
+    });
+    expect(f.record).toHaveBeenCalledOnce();
+    expect(f.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor,
+        request,
+        proposal: interactiveProposal,
+        usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
       }),
     );
   });

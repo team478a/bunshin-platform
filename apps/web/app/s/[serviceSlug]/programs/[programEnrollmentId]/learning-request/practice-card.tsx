@@ -234,6 +234,8 @@ export function LearningPracticeCard({
   }
   const current = state.current;
   if (!current && !candidate?.confirmedAt) return null;
+  const latestSubmission = current?.submissions.at(-1);
+  const guidedReview = latestSubmission?.review?.state === 'FOLLOW_UP';
   return (
     <section aria-label="現在の実践">
       <h2>現在の実践</h2>
@@ -254,8 +256,9 @@ export function LearningPracticeCard({
           <p>今回の評価基準：{current.candidate.proposal.criteria.join('／')}</p>
           {current.candidate.proposal.interaction && (
             <LearningInteraction
-              key={current.candidate.id}
+              key={guidedReview ? latestSubmission?.answerId : current.candidate.id}
               material={current.candidate.proposal.interaction}
+              guidedReview={guidedReview}
             />
           )}
           {!simpleStart && current.note && (
@@ -452,7 +455,7 @@ export function LearningPracticeCard({
               ))}
             </div>
           )}
-          {current.submissions.at(-1)?.review?.state === 'CURRENT_STEP_EVIDENCE' && (
+          {latestSubmission?.review?.state === 'CURRENT_STEP_EVIDENCE' && (
             <section aria-label="次の学習課題">
               <h3>今回の実践を踏まえた次の一歩</h3>
               <p>

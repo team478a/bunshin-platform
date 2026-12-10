@@ -2,6 +2,7 @@
 
 import {
   evaluateLearningInteractiveChoice,
+  recommendLearningInteraction,
   type LearningInteractiveMaterial,
 } from '@bunshin/application';
 import { useState } from 'react';
@@ -47,15 +48,24 @@ function LearningSources({
   );
 }
 
-export function LearningInteraction({ material }: { material: LearningInteractiveMaterial }) {
+export function LearningInteraction({
+  material,
+  guidedReview = false,
+}: {
+  material: LearningInteractiveMaterial;
+  guidedReview?: boolean;
+}) {
   const [choice, setChoice] = useState<string | null>(null);
   const result = choice === null ? null : evaluateLearningInteractiveChoice(material, choice);
+  const review = guidedReview ? recommendLearningInteraction(material, 'FOLLOW_UP') : null;
+  const title = review ? `復習：${material.title}` : material.title;
   return (
-    <section className={styles.learningInteraction} aria-label={material.title}>
-      <h3>{material.title}</h3>
-      <p>約{material.estimatedMinutes}分</p>
+    <section className={styles.learningInteraction} aria-label={title}>
+      <h3>{title}</h3>
+      <p>約{review?.estimatedMinutes ?? material.estimatedMinutes}分</p>
       <p>{material.scenario}</p>
-      <LearningSources format={material.format} sources={material.sources} />
+      {review && <p>下の資料で根拠を確認してから、もう一度判断してください。</p>}
+      <LearningSources format={review?.format ?? material.format} sources={material.sources} />
       <fieldset>
         <legend>{material.question}</legend>
         {material.options.map(({ id, label }) => (
@@ -71,7 +81,7 @@ export function LearningInteraction({ material }: { material: LearningInteractiv
         ))}
       </fieldset>
       {material.hint && choice === null && (
-        <details>
+        <details open={guidedReview}>
           <summary>ヒントを見る</summary>
           <p>{material.hint}</p>
         </details>

@@ -38,4 +38,20 @@ describe('structured practice block', () => {
     expect(html).toContain('type="button"');
     expect(html).not.toContain('確定時刻と一致');
   });
+
+  it('presents the stored material in a shorter guided review without preselecting an answer', () => {
+    const html = renderToStaticMarkup(
+      <LearningInteraction
+        material={{ ...material, hint: '予約票に確定した時刻を探す' }}
+        guidedReview
+      />,
+    );
+    expect(html).toContain('復習：確認済みの案内を選ぶ');
+    expect(html).toMatch(/約.*2.*分/);
+    expect(html).toContain('<dl');
+    expect(html).toContain('<details open="">');
+    expect(html).toContain('予約票に確定した時刻を探す');
+    expect(html).not.toContain('aria-pressed="true"');
+    expect(html).not.toContain('確定時刻と一致');
+  });
 });
