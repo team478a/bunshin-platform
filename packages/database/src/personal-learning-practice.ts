@@ -9,6 +9,8 @@ import {
   PERSONAL_LEARNING_PRACTICE_FEEDBACK,
   isPracticeFeedbackCategory,
   practiceFeedbackLabel,
+  recommendLearningInteraction,
+  type LearningInteractionRecommendation,
   validatePersonalLearningPracticeNote,
   parseStoredPersonalLearningEvidenceSubmission,
   validatePersonalLearningEvidenceReview,
@@ -28,6 +30,19 @@ const conflict = (): never => {
 };
 type Tx = Prisma.TransactionClient;
 type Assignment = Prisma.ProgramMissionAssignmentGetPayload<object>;
+
+const formatLabel: Record<LearningInteractionRecommendation['format'], string> = {
+  DECISION: '選択式の判断練習',
+  EVIDENCE_COMPARE: '資料の照合',
+  DIALOGUE: '対話練習',
+  TIMELINE: '時系列の確認',
+  SIMULATION: '業務シミュレーション',
+};
+const difficultyLabel: Record<LearningInteractionRecommendation['difficulty'], string> = {
+  GUIDED: '基礎',
+  STANDARD: '標準',
+  CHALLENGE: '応用',
+};
 
 /** Normal enrollment path; saved lesson material is not a legacy approved fixture. */
 export class PrismaPersonalLearningPracticeRepository
@@ -336,7 +351,15 @@ export class PrismaPersonalLearningPracticeRepository
       if (!previousRequest || latestRequest?.id !== previousRequest.id) return conflict();
       const review = verified.review;
       if (!review) return conflict();
-      const progress = [
+      const proposal = practice.candidate.proposal;
+      const recommendation =
+        proposal.status === 'READY' && proposal.interaction
+          ? recommendLearningInteraction(proposal.interaction, review.state)
+          : null;
+      const designHint = recommendation
+        ? `。次の実践形式の参考: ${formatLabel[recommendation.format]}・${difficultyLabel[recommendation.difficulty]}・約${recommendation.estimatedMinutes}分`
+        : '';
+      const reviewContext = [
         `前の実践で確認できた点: ${review.observed.join('／').slice(0, 140)}`,
         ...(practice.feedback?.length
           ? [
@@ -351,9 +374,8 @@ export class PrismaPersonalLearningPracticeRepository
         previousRequest.currentPosition
           ? `これまでの本人申告: ${previousRequest.currentPosition.slice(0, 100)}`
           : 'これまでの本人申告: 未入力',
-      ]
-        .join('。')
-        .slice(0, 500);
+      ].join('。');
+      const progress = reviewContext.slice(0, 500 - designHint.length) + designHint;
       const revision = previousRequest.revision + 1;
       const requestId = randomUUID();
       const saved = await tx.personalLearningRequest.create({

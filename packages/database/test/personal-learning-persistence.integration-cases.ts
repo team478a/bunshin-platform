@@ -1214,9 +1214,35 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.personalLearningRequest.count({ where: f.scope })).toBe(0);
       await expect(f.candidates.readCandidate(f.actor)).rejects.toThrow();
     });
-    async function dynamicPracticeFixture(withPilotSeat = false) {
+    async function dynamicPracticeFixture(withPilotSeat = false, withInteraction = false) {
       const f = await lessonFixture();
-      const candidate = await f.candidates.save(f.input);
+      const candidate = await f.candidates.save(
+        withInteraction
+          ? {
+              ...f.input,
+              proposal: {
+                ...f.input.proposal,
+                interaction: {
+                  version: 'LEARNING_INTERACTIVE_V1',
+                  format: 'TIMELINE',
+                  difficulty: 'STANDARD',
+                  estimatedMinutes: 4,
+                  title: '見出しを見直す',
+                  objective: f.input.proposal.outcome,
+                  scenario: '案内の順番を整理する。',
+                  sources: [{ label: '最初の案内', text: '日時が書かれている。' }],
+                  question: '最初に確認する情報は何か。',
+                  options: [
+                    { id: 'date', label: '日時', feedback: '元の案内にある。' },
+                    { id: 'capacity', label: '定員', feedback: '先に確認するのは日時。' },
+                  ],
+                  correctOptionId: 'date',
+                  criterion: '元の案内を確認する。',
+                },
+              },
+            }
+          : f.input,
+      );
       await f.candidates.confirm({
         actor: f.actor,
         requestId: f.request.id,
@@ -1356,7 +1382,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.learningDefinitionApproval.count()).toBe(0);
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
-      const f = await dynamicPracticeFixture(true);
+      const f = await dynamicPracticeFixture(true, true);
       const current = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const firstInput = {
@@ -1465,8 +1491,8 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         ).status,
       ).toBe('STARTED');
     });
-    it('dynamic practice: generates a reviewed next step and switches only after learner confirmation', async () => {
-      const f = await dynamicPracticeFixture(true);
+    it.each([false, true])('next practice (interactive=%s)', async (interactive) => {
+      const f = await dynamicPracticeFixture(true, interactive);
       const first = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const feedback = {
@@ -1533,6 +1559,20 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       expect(nextRequestContext.currentPosition).toContain('前の実践で確認できた点');
       expect(nextRequestContext.currentPosition).toContain('本人の練習への要望');
+      const designHint = '次の実践形式の参考: 業務シミュレーション・応用・約6分';
+      if (interactive) {
+        expect(nextRequestContext.currentPosition).toContain(designHint);
+      } else {
+        expect(nextRequestContext.currentPosition).not.toContain('次の実践形式の参考');
+      }
+      expect(nextRequestContext.currentPosition?.length).toBeLessThanOrEqual(500);
+      expect(
+        await f.practice.createNextPracticeRequest({
+          actor: f.actor,
+          assignmentId: first.assignmentId,
+          operationId: randomUUID(),
+        }),
+      ).toEqual(nextRequestContext);
       const nextRequest = await client.personalLearningRequest.findFirstOrThrow({
         where: f.scope,
         orderBy: { revision: 'desc' },
