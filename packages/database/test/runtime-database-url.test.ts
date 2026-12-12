@@ -1,5 +1,6 @@
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runtimeDatabaseUrl } from '../src/runtime-database-url';
 
 const schemaReadinessScript = readFileSync(
@@ -8,6 +9,28 @@ const schemaReadinessScript = readFileSync(
 );
 
 describe('runtimeDatabaseUrl', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('uses the configured CA with strict TLS in staging', () => {
+    const certificate = new X509Certificate(
+      readFileSync(new URL('../scripts/certs/supabase-prod-ca-2021.crt', import.meta.url)),
+    );
+    vi.stubEnv('APP_ENV', 'staging');
+    vi.stubEnv('BUNSHIN_STAGING_DB_CA_B64', certificate.raw.toString('base64'));
+
+    const url = new URL(
+      runtimeDatabaseUrl(
+        'postgresql://user:secret@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require',
+      )!,
+    );
+    expect(url.searchParams.get('sslaccept')).toBe('strict');
+    expect(url.searchParams.get('sslmode')).toBe('require');
+    expect(readFileSync(url.searchParams.get('sslcert')!, 'utf8')).toBe(certificate.toString());
+    expect(() =>
+      runtimeDatabaseUrl('postgresql://user:secret@other.example:6543/postgres?sslmode=require'),
+    ).toThrow('Invalid staging database certificate configuration');
+  });
+
   it('adds safe Prisma settings to a transaction pooler URL', () => {
     const result = new URL(
       runtimeDatabaseUrl('postgresql://user:secret@pooler.example.com:6543/postgres')!,

@@ -16,6 +16,8 @@ import type {
   PersonalLearningPracticeState,
   SavedLearningLessonCandidate,
 } from '@bunshin/application';
+import { LearningInteraction } from './learning-interaction';
+
 // Only the current tab holds edits before the learner explicitly saves.
 const subscribeToNoExternalDrafts = () => () => {};
 const emptyDraft = () => null;
@@ -44,6 +46,7 @@ export function LearningPracticeCard({
   candidate,
   plainLanguage = false,
   simpleStart = false,
+  recoveryEnabled = false,
   instructorReviewHref,
   instructorReviewStatus,
   conversationHref,
@@ -55,6 +58,7 @@ export function LearningPracticeCard({
   candidate: SavedLearningLessonCandidate | null;
   plainLanguage?: boolean;
   simpleStart?: boolean;
+  recoveryEnabled?: boolean;
   instructorReviewHref?: string | undefined;
   instructorReviewStatus?: InstructorReviewStatus | undefined;
   conversationHref?: string | undefined;
@@ -232,6 +236,10 @@ export function LearningPracticeCard({
   }
   const current = state.current;
   if (!current && !candidate?.confirmedAt) return null;
+  const latestSubmission = current?.submissions.at(-1);
+  const guidedReview = latestSubmission?.review?.state === 'FOLLOW_UP';
+  const recoveryCandidate = guidedReview ? current?.recoveryCandidate : null;
+  const recoveryMaterial = recoveryCandidate?.proposal.interaction;
   return (
     <section aria-label="現在の実践">
       <h2>現在の実践</h2>
@@ -250,6 +258,59 @@ export function LearningPracticeCard({
           </ol>
           <p>結果の確認方法：{current.candidate.proposal.evidence.join('／')}</p>
           <p>今回の評価基準：{current.candidate.proposal.criteria.join('／')}</p>
+          {recoveryMaterial && recoveryCandidate ? (
+            <section aria-label="別の例で復習">
+              <h3>別の例で復習</h3>
+              <p>{recoveryCandidate.proposal.explanation}</p>
+              <ol>
+                {recoveryCandidate.proposal.practice.map((step, index) => (
+                  <li key={index}>{step}</li>
+                ))}
+              </ol>
+              <LearningInteraction key={recoveryCandidate.id} material={recoveryMaterial} />
+            </section>
+          ) : (
+            current.candidate.proposal.interaction && (
+              <LearningInteraction
+                key={guidedReview ? latestSubmission?.answerId : current.candidate.id}
+                material={current.candidate.proposal.interaction}
+                guidedReview={guidedReview}
+              />
+            )
+          )}
+          {guidedReview &&
+            recoveryEnabled &&
+            state.allowed &&
+            latestSubmission &&
+            !recoveryCandidate && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() =>
+                  void practiceAction(
+                    {
+                      action: 'RECOVERY_PROPOSAL',
+                      assignmentId: current.assignmentId,
+                      operationId: latestSubmission.answerId,
+                    },
+                    '復習の内容を確認してください。',
+                  )
+                }
+              >
+                {pending ? '復習を準備中…' : '別の例で復習する'}
+              </button>
+            )}
+          {recoveryCandidate?.proposal.status === 'NEEDS_CONTEXT' && (
+            <section aria-label="復習のための確認">
+              <h3>復習のために確認したいこと</h3>
+              <p>{recoveryCandidate.proposal.questions[0]}</p>
+              {conversationHref && (
+                <a href={conversationHref} onClick={onOpenConversation}>
+                  AI講師に相談する
+                </a>
+              )}
+            </section>
+          )}
           {!simpleStart && current.note && (
             <div>
               <h3>前回の記録</h3>
@@ -444,7 +505,7 @@ export function LearningPracticeCard({
               ))}
             </div>
           )}
-          {current.submissions.at(-1)?.review?.state === 'CURRENT_STEP_EVIDENCE' && (
+          {latestSubmission?.review?.state === 'CURRENT_STEP_EVIDENCE' && (
             <section aria-label="次の学習課題">
               <h3>今回の実践を踏まえた次の一歩</h3>
               <p>
