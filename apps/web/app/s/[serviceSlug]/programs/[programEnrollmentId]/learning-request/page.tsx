@@ -12,6 +12,7 @@ import {
   resolvePersonalLearningRequestActor,
   personalLearningRequestEnabled,
 } from '../../../../../../src/services/personal-learning-request-access';
+import { interactiveLessonAdmitted } from '../../../../../../src/services/personal-learning-lesson-candidate';
 import { PersonalLearningRequestCard } from './card';
 import {
   personalLearningMode,
@@ -420,6 +421,11 @@ export default async function Page({
           initial={initial}
           practiceEndpoint={`/api/services/${serviceSlug}/ai-training/enrollments/${programEnrollmentId}/learning-request/practice${topicQuery}`}
           initialPractice={initialPractice}
+          recoveryEnabled={
+            simpleStart &&
+            !!enrollment &&
+            interactiveLessonAdmitted(input, enrollment.serviceProgramId)
+          }
           candidateEndpoint={`/api/services/${serviceSlug}/ai-training/enrollments/${programEnrollmentId}/learning-request/candidate${topicQuery}`}
           initialCandidate={await new db.PrismaLearningCandidateRepository(db.prisma).readCandidate(
             input,
