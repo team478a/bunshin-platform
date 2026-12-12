@@ -3,6 +3,10 @@ import {
   validateLearningIntentAnalysis,
   type LearningIntentAnalysis,
 } from './personal-learning-intent';
+import {
+  validateLearningInteractiveMaterial,
+  type LearningInteractiveMaterial,
+} from './personal-learning-interactive-material';
 import type { PersonalLearningActor } from './personal-learning-persistence';
 import type { SavedPersonalLearningRequest } from './personal-learning-request';
 
@@ -30,6 +34,7 @@ export interface LearningLessonProposal {
   evidence: string[];
   criteria: string[];
   intentAnalysis?: LearningIntentAnalysis;
+  interaction?: LearningInteractiveMaterial;
 }
 export interface SavedLearningLessonCandidate {
   id: string;
@@ -68,8 +73,9 @@ export function validateLearningLessonProposal(value: unknown): LearningLessonPr
     'criteria',
   ];
   const hasIntentAnalysis = Object.hasOwn(v, 'intentAnalysis');
+  const hasInteraction = Object.hasOwn(v, 'interaction');
   if (
-    Object.keys(v).length !== keys.length + Number(hasIntentAnalysis) ||
+    Object.keys(v).length !== keys.length + Number(hasIntentAnalysis) + Number(hasInteraction) ||
     keys.some((k) => !Object.hasOwn(v, k))
   )
     return fail();
@@ -107,6 +113,15 @@ export function validateLearningLessonProposal(value: unknown): LearningLessonPr
   const proposal = structuredClone(v) as unknown as LearningLessonProposal;
   if (hasIntentAnalysis)
     proposal.intentAnalysis = validateLearningIntentAnalysis(v['intentAnalysis']);
+  if (hasInteraction) {
+    if (proposal.status !== 'READY') return fail();
+    const interaction = validateLearningInteractiveMaterial(v['interaction']);
+    if (
+      interaction.objective.normalize('NFKC').trim() !== proposal.outcome.normalize('NFKC').trim()
+    )
+      return fail();
+    proposal.interaction = interaction;
+  }
   return proposal;
 }
 export interface LearningCandidateRepository {
