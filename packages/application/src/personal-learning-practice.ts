@@ -1,12 +1,57 @@
 import { ApplicationError } from '@bunshin/shared';
 import type { PersonalLearningActor } from './personal-learning-persistence';
-import type { SavedLearningLessonCandidate } from './personal-learning-lesson-candidate';
+import {
+  validateLearningLessonProposal,
+  type LearningLessonProposal,
+  type SavedLearningLessonCandidate,
+} from './personal-learning-lesson-candidate';
+import type { LearningInteractiveMaterial } from './personal-learning-interactive-material';
 import type { SavedPersonalLearningRequest } from './personal-learning-request';
 import type { PracticeSupportState } from './personal-learning-practice-support';
 
 export const PERSONAL_LEARNING_PRACTICE_VERSION = 'PERSONAL_LEARNING_PRACTICE_V1';
 export const PERSONAL_LEARNING_PRACTICE_MISSION = 'PERSONAL_LEARNING_DYNAMIC_PRACTICE';
 export const PERSONAL_LEARNING_PRACTICE_FEEDBACK = 'PERSONAL_LEARNING_PRACTICE_FEEDBACK';
+export const PERSONAL_LEARNING_RECOVERY_PROPOSAL_EVENT = 'PERSONAL_LEARNING_RECOVERY_PROPOSED';
+export const PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX = 'practice-recovery:';
+export const PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH = 240;
+
+export function validateRecoveryLessonProposal(
+  value: unknown,
+  previousInteraction?: LearningInteractiveMaterial,
+  previousOutcome?: string,
+): LearningLessonProposal {
+  const proposal = validateLearningLessonProposal(value);
+  if (proposal.status === 'NEEDS_CONTEXT' && proposal.questions.length !== 1)
+    throw new ApplicationError('VALIDATION_ERROR', 'recovery clarification must ask one question');
+  if (proposal.status !== 'READY') return proposal;
+  const normalize = (text: string) =>
+    text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+  const interaction = proposal.interaction;
+  const objective = normalize(previousOutcome ?? previousInteraction?.objective ?? '');
+  if (
+    !interaction ||
+    interaction.difficulty !== 'GUIDED' ||
+    (previousInteraction &&
+      (previousInteraction.format === interaction.format ||
+        normalize(previousInteraction.scenario) === normalize(interaction.scenario) ||
+        normalize(previousInteraction.question) === normalize(interaction.question)))
+  )
+    throw new ApplicationError(
+      'VALIDATION_ERROR',
+      'recovery interaction must use a new guided exercise',
+    );
+  if (
+    objective &&
+    objective.length <= PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH &&
+    normalize(proposal.outcome) !== objective
+  )
+    throw new ApplicationError(
+      'VALIDATION_ERROR',
+      'recovery exercise must keep the learning objective',
+    );
+  return proposal;
+}
 export const PRACTICE_FEEDBACK_CATEGORIES = [
   'INSTRUCTIONS_UNCLEAR',
   'PRACTICE_TOO_DIFFICULT',
@@ -72,6 +117,7 @@ export interface PersonalLearningPractice {
   support: PracticeSupportState;
   submissions: PersonalLearningPracticeSubmission[];
   nextCandidate: SavedLearningLessonCandidate | null;
+  recoveryCandidate?: SavedLearningLessonCandidate | null;
   feedback?: PracticeFeedbackCategory[];
 }
 
@@ -162,6 +208,11 @@ export interface PersonalLearningPracticeRepository {
     previousAssignmentId?: string;
   }): Promise<PersonalLearningPractice>;
   createNextPracticeRequest(input: {
+    actor: PersonalLearningActor;
+    assignmentId: string;
+    operationId: string;
+  }): Promise<SavedPersonalLearningRequest>;
+  createRecoveryPracticeRequest(input: {
     actor: PersonalLearningActor;
     assignmentId: string;
     operationId: string;

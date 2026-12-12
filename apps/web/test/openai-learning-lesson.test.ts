@@ -33,6 +33,108 @@ const raw = (p: unknown = proposal) => ({
   output: [{ content: [{ type: 'output_text', text: JSON.stringify(p) }] }],
 });
 describe('lesson Provider', () => {
+  it.each(['openai', 'google'] as const)(
+    'requests and validates interactive output through %s',
+    async (provider) => {
+      const model = provider === 'openai' ? 'gpt-5.6-terra' : 'gemini-3.1-flash-lite';
+      const interactiveBody = learningLessonBody(
+        wish,
+        'gpt-5.6-terra',
+        { maxRequestBytes: 16000, maxOutputTokens: 2000 },
+        false,
+        [],
+        undefined,
+        'AI_SKILL_V1',
+        false,
+        false,
+        true,
+        { previousOutcome: proposal.outcome },
+      );
+      const interaction = {
+        version: 'LEARNING_INTERACTIVE_V1',
+        format: 'EVIDENCE_COMPARE',
+        difficulty: 'GUIDED',
+        estimatedMinutes: 3,
+        title: '案内文を比べる',
+        objective: proposal.outcome,
+        scenario: '架空の店のお知らせを確認する',
+        sources: [{ label: '営業時間の原票', text: '午後5時に閉店する' }],
+        question: '確定情報が書かれた見出しを選ぶ',
+        options: [
+          { id: 'original', label: '午後5時に閉店', feedback: '原票に一致する' },
+          { id: 'guess', label: '午後7時まで営業', feedback: '延長の記録がない' },
+        ],
+        correctOptionId: 'original',
+        criterion: '根拠にある時刻を採用する',
+      };
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
+        const response = {
+          ...proposal,
+          interaction: { ...interaction, hint: null, calculation: null },
+        };
+        return Promise.resolve(
+          Response.json(
+            provider === 'openai'
+              ? raw(response)
+              : {
+                  modelVersion: model,
+                  candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }],
+                  usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
+                },
+          ),
+        );
+      });
+      const result = await generateLearningLesson({
+        apiKey: 'synthetic',
+        model,
+        modelCapabilities: ['STRUCTURED_OUTPUT'],
+        provider,
+        body: interactiveBody,
+        interactiveOutput: true,
+        recovery: true,
+        fetch: fetcher,
+      });
+      expect(result.value?.interaction).toEqual(interaction);
+      expect(result.measurement).toMatchObject({ provider, success: true });
+      const wireBody = fetcher.mock.calls[0]?.[1]?.body;
+      if (typeof wireBody !== 'string') throw new Error('missing provider request body');
+      const payload: unknown = JSON.parse(wireBody);
+      const schema = {
+        required: expect.arrayContaining(['interaction']),
+        properties: { interaction: { anyOf: expect.any(Array) } },
+      };
+      if (provider === 'openai') {
+        expect(payload).toMatchObject({ text: { format: { schema } } });
+      } else {
+        expect(payload).toMatchObject({ generationConfig: { responseJsonSchema: schema } });
+      }
+    },
+  );
+
+  it('allows a text choice for an initial lesson and rejects it on recovery', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(Response.json(raw({ ...proposal, interaction: null }))),
+      );
+    const options = {
+      apiKey: 'synthetic',
+      model: 'gpt-5.6-terra',
+      modelCapabilities: ['STRUCTURED_OUTPUT'] as const,
+      body: body(),
+      interactiveOutput: true,
+      fetch: fetcher,
+    };
+    expect((await generateLearningLesson(options)).value).toEqual(proposal);
+    const result = await generateLearningLesson({ ...options, recovery: true });
+    expect(result.value).toBeNull();
+    expect(result.measurement).toMatchObject({
+      success: false,
+      errorCategory: 'INVALID_RESPONSE',
+      validationResult: 'FAILED',
+    });
+  });
+
   it.each([false, true])('uses SIDE_HUSTLE_V1 prompt in extended scope=%s', (extendedScope) => {
     const value = JSON.parse(
       learningLessonBody(

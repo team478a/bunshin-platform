@@ -810,7 +810,13 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         fallbackUsed: false,
         occurredAt: new Date().toISOString(),
       };
-      return { ...f, requests, wish, repo, input, measurement };
+      const qualityFailure: AiCallMeasurement = {
+        ...measurement,
+        success: false,
+        validationResult: 'FAILED',
+        errorCategory: 'INVALID_RESPONSE',
+      };
+      return { ...f, requests, wish, repo, input, measurement, qualityFailure };
     }
     async function lessonFixture() {
       const f = await textOperationFixture();
@@ -1214,9 +1220,35 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.personalLearningRequest.count({ where: f.scope })).toBe(0);
       await expect(f.candidates.readCandidate(f.actor)).rejects.toThrow();
     });
-    async function dynamicPracticeFixture(withPilotSeat = false) {
+    async function dynamicPracticeFixture(withPilotSeat = false, withInteraction = false) {
       const f = await lessonFixture();
-      const candidate = await f.candidates.save(f.input);
+      const candidate = await f.candidates.save(
+        withInteraction
+          ? {
+              ...f.input,
+              proposal: {
+                ...f.input.proposal,
+                interaction: {
+                  version: 'LEARNING_INTERACTIVE_V1',
+                  format: 'TIMELINE',
+                  difficulty: 'STANDARD',
+                  estimatedMinutes: 4,
+                  title: '見出しを見直す',
+                  objective: f.input.proposal.outcome,
+                  scenario: '案内の順番を整理する。',
+                  sources: [{ label: '最初の案内', text: '日時が書かれている。' }],
+                  question: '最初に確認する情報は何か。',
+                  options: [
+                    { id: 'date', label: '日時', feedback: '元の案内にある。' },
+                    { id: 'capacity', label: '定員', feedback: '先に確認するのは日時。' },
+                  ],
+                  correctOptionId: 'date',
+                  criterion: '元の案内を確認する。',
+                },
+              },
+            }
+          : f.input,
+      );
       await f.candidates.confirm({
         actor: f.actor,
         requestId: f.request.id,
@@ -1356,7 +1388,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.learningDefinitionApproval.count()).toBe(0);
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
-      const f = await dynamicPracticeFixture(true);
+      const f = await dynamicPracticeFixture(true, true);
       const current = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const firstInput = {
@@ -1465,8 +1497,8 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         ).status,
       ).toBe('STARTED');
     });
-    it('dynamic practice: generates a reviewed next step and switches only after learner confirmation', async () => {
-      const f = await dynamicPracticeFixture(true);
+    it.each([false, true])('next practice (interactive=%s)', async (interactive) => {
+      const f = await dynamicPracticeFixture(true, interactive);
       const first = await f.practice.startPractice(f.start);
       const answers = new PrismaTrainingAnswerRepository(client, () => now);
       const feedback = {
@@ -1483,7 +1515,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         'USE_SPREADSHEET',
       ]);
       const text = '見出しを一か所、自分で直しました。';
-      const submitted = await answers.submit({
+      const evidence = {
         workspaceId: f.scope.workspaceId,
         groupId: f.scope.groupId,
         actorUserId: f.actor.actorUserId,
@@ -1491,7 +1523,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         missionAssignmentId: first.assignmentId,
         answer: text,
         practiceEvidence: {
-          kind: 'TEXT',
+          kind: 'TEXT' as const,
           content: text,
           expectedRevision: 0,
           candidateId: first.candidate.id,
@@ -1499,8 +1531,157 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         },
         idempotencyKey: randomUUID(),
         occurredAt: now,
-      });
+      };
+      const proposalInput = {
+        actor: f.actor,
+        assignmentId: first.assignmentId,
+        operationId: randomUUID(),
+      };
+      let recoveryOperation: PersonalLearningTextOperation | undefined;
+      if (interactive && first.candidate.proposal.status === 'READY') {
+        const preliminary = await answers.submit(evidence);
+        if (preliminary.outcome !== 'SUBMITTED') throw new Error('first evidence not saved');
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+        const review = {
+          state: 'FOLLOW_UP',
+          observed: ['見出しを直した'],
+          notEstablished: ['見出しを並べ替えた理由'],
+          feedback: '理由を確認します。',
+          nextAction: '順番を選んだ理由も書いてください。',
+        };
+        const evaluation = {
+          schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
+          candidateId: first.candidate.id,
+          materialVersion: 1,
+          revision: 1,
+          kind: 'TEXT',
+          review,
+        };
+        await client.trainingMissionAnswer.update({
+          where: { id: preliminary.answer.id },
+          data: {
+            evaluationStatus: 'READY',
+            evaluation: { ...evaluation, candidateId: randomUUID() },
+            evaluatedAt: now,
+          },
+        });
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+        await client.trainingMissionAnswer.update({
+          where: { id: preliminary.answer.id },
+          data: { evaluation },
+        });
+        await expect(f.practice.createNextPracticeRequest(proposalInput)).rejects.toMatchObject({
+          code: 'CONFLICT',
+        });
+        const recovery = await f.practice.createRecoveryPracticeRequest(proposalInput);
+        expect(recovery.originalText).toEqual(first.candidate.originalText);
+        expect(recovery.currentPosition).toContain('【復習・同じ学習目標】');
+        expect(recovery.currentPosition).toContain(first.candidate.proposal.outcome);
+        expect(recovery.currentPosition).toContain('見出しを並べ替えた理由');
+        expect(recovery.currentPosition).toContain('案内の順番を整理する。');
+        expect(recovery.currentPosition?.length).toBeLessThanOrEqual(500);
+        await expect(
+          f.practice.createRecoveryPracticeRequest({ ...proposalInput, operationId: randomUUID() }),
+        ).resolves.toEqual(recovery);
+        await expect(
+          f.candidates.readLessonRequest(f.actor, recovery.id, recovery.revision),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(
+          f.candidates.readLessonRequest(f.actor, recovery.id, recovery.revision, true),
+        ).resolves.toMatchObject({
+          ...recovery,
+          previousInteraction: first.candidate.proposal.interaction,
+          previousOutcome: first.candidate.proposal.outcome,
+        });
+        const original = first.candidate.proposal.interaction;
+        if (!original) throw new Error('interaction fixture missing');
+        recoveryOperation = {
+          ...f.operation,
+          operationId: randomUUID(),
+          requestId: recovery.id,
+          expectedRequestRevision: recovery.revision,
+        };
+        const permit = await f.repo.admit(recoveryOperation);
+        await f.repo.record({
+          operation: recoveryOperation,
+          permit,
+          measurement: f.measurement,
+          requestFinished: true,
+        });
+        const recoveryInput = {
+          ...f.input,
+          request: recovery,
+          usageKey: `personal-learning-operation:${permit.operationHash}`,
+        };
+        await expect(
+          f.candidates.save({ ...recoveryInput, proposal: first.candidate.proposal }, true),
+        ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        const supportingCandidate = await f.candidates.save(
+          {
+            ...recoveryInput,
+            proposal: {
+              ...first.candidate.proposal,
+              interaction: {
+                ...original,
+                format: 'EVIDENCE_COMPARE',
+                difficulty: 'GUIDED',
+                scenario: '新しい申込案内の見出しを確認する。',
+                question: '二つの資料を比べて先頭の見出しを決めるには何を確認するか。',
+              },
+            },
+          },
+          true,
+        );
+        expect(await f.candidates.readCandidate(f.actor)).toBeNull();
+        expect(await f.candidates.readCandidate(f.actor, true)).toEqual(supportingCandidate);
+        expect((await f.practice.readPractice(f.actor)).current).toMatchObject({
+          assignmentId: first.assignmentId,
+          candidate: { id: first.candidate.id },
+          nextCandidate: null,
+          recoveryCandidate: supportingCandidate,
+          planRevision: 1,
+        });
+        const forgedStart = {
+          actor: f.actor,
+          requestId: recovery.id,
+          requestRevision: recovery.revision,
+          candidateId: supportingCandidate.id,
+        };
+        await expect(f.candidates.confirm(forgedStart)).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(
+          f.practice.startPractice({ ...forgedStart, previousAssignmentId: first.assignmentId }),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+      }
+      const submitted = await answers.submit(
+        interactive
+          ? {
+              ...evidence,
+              idempotencyKey: randomUUID(),
+              practiceEvidence: { ...evidence.practiceEvidence, expectedRevision: 1 },
+            }
+          : evidence,
+      );
       if (submitted.outcome !== 'SUBMITTED') throw new Error('evidence not saved');
+      if (interactive) {
+        expect((await f.practice.readPractice(f.actor)).current?.recoveryCandidate).toBeNull();
+        if (!recoveryOperation) throw new Error('recovery operation fixture missing');
+        await expect(
+          f.repo.admit({ ...recoveryOperation, operationId: randomUUID() }),
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        await expect(f.practice.createRecoveryPracticeRequest(proposalInput)).rejects.toMatchObject(
+          {
+            code: 'CONFLICT',
+          },
+        );
+      }
       await client.trainingMissionAnswer.update({
         where: { id: submitted.answer.id },
         data: {
@@ -1509,7 +1690,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
             schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
             candidateId: first.candidate.id,
             materialVersion: 1,
-            revision: 1,
+            revision: interactive ? 2 : 1,
             kind: 'TEXT',
             review: {
               state: 'CURRENT_STEP_EVIDENCE',
@@ -1529,10 +1710,24 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       expect(nextRequestContext).toMatchObject({
         originalText: first.candidate.originalText,
-        revision: first.candidate.requestRevision + 1,
+        revision: first.candidate.requestRevision + (interactive ? 2 : 1),
       });
       expect(nextRequestContext.currentPosition).toContain('前の実践で確認できた点');
       expect(nextRequestContext.currentPosition).toContain('本人の練習への要望');
+      const designHint = '次の実践形式の参考: 業務シミュレーション・応用・約6分';
+      if (interactive) {
+        expect(nextRequestContext.currentPosition).toContain(designHint);
+      } else {
+        expect(nextRequestContext.currentPosition).not.toContain('次の実践形式の参考');
+      }
+      expect(nextRequestContext.currentPosition?.length).toBeLessThanOrEqual(500);
+      expect(
+        await f.practice.createNextPracticeRequest({
+          actor: f.actor,
+          assignmentId: first.assignmentId,
+          operationId: randomUUID(),
+        }),
+      ).toEqual(nextRequestContext);
       const nextRequest = await client.personalLearningRequest.findFirstOrThrow({
         where: f.scope,
         orderBy: { revision: 'desc' },
@@ -2310,22 +2505,20 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(outcomes.filter((v) => v.status === 'fulfilled')).toHaveLength(1);
       expect(await client.personalLearningCallAdmission.count()).toBe(1);
     });
-    it('text operation: charges each failed retry and stops after success or a daily limit', async () => {
+    it('reserves and records both lesson attempts when quality fails and the retry succeeds', async () => {
       const f = await textOperationFixture();
-      const failed: AiCallMeasurement = {
-        ...f.measurement,
-        success: false,
-        validationResult: 'FAILED',
-        errorCategory: 'INVALID_RESPONSE',
-      };
       const first = await f.repo.admit(f.input);
+      const retry = { ...f.input, attempt: 2 };
+      await expect(f.repo.admit(retry)).rejects.toMatchObject({ code: 'CONFLICT' });
       await f.repo.record({
         operation: f.input,
         permit: first,
-        measurement: failed,
+        measurement: f.qualityFailure,
         requestFinished: true,
       });
-      const retry = { ...f.input, attempt: 2 };
+      await expect(
+        f.repo.admit({ ...retry, policy: { ...retry.policy, dailyCostLimitUsdMicros: 5599 } }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
       const second = await f.repo.admit(retry);
       await f.repo.record({
         operation: retry,
@@ -2333,20 +2526,100 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         measurement: f.measurement,
         requestFinished: true,
       });
-      expect(await client.aiUsageEvent.count({ where: { workspaceId: f.scope.workspaceId } })).toBe(
-        2,
-      );
-      await expect(f.repo.admit({ ...f.input, attempt: 3 })).rejects.toMatchObject({
-        code: 'CONFLICT',
-      });
+      for (const [index, [permit, status]] of (
+        [
+          [first, 'FAILED'],
+          [second, 'SUCCESS'],
+        ] as const
+      ).entries()) {
+        const reservation = await client.personalLearningCallAdmission.findUniqueOrThrow({
+          where: { id: permit.id },
+        });
+        expect(reservation).toMatchObject({
+          reservedCostUsdMicros: 2800n,
+          operationContext: { attempt: index + 1, requestFinished: true, costStatus: 'ESTIMATED' },
+        });
+        const usage = await client.aiUsageEvent.findFirstOrThrow({
+          where: { idempotencyKey: `personal-learning-operation:${permit.operationHash}` },
+        });
+        expect(usage).toMatchObject({ status, estimatedCostUsdMicros: 60n });
+      }
+      await expect(f.repo.admit(retry)).rejects.toMatchObject({ code: 'CONFLICT' });
       await expect(
         f.repo.admit({
           ...f.input,
           operationId: randomUUID(),
           policy: { ...f.input.policy, dailyAttemptLimit: 2 },
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     });
+
+    it('denies a third lesson attempt even with known costs and repeated quality failure', async () => {
+      const f = await textOperationFixture();
+      for (const attempt of [1, 2]) {
+        const operation = { ...f.input, attempt };
+        const permit = await f.repo.admit(operation);
+        await f.repo.record({
+          operation,
+          permit,
+          measurement: f.qualityFailure,
+          requestFinished: true,
+        });
+      }
+      await expect(f.repo.admit({ ...f.input, attempt: 3 })).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: 'lesson retry limit reached',
+      });
+      expect(await client.personalLearningCallAdmission.count()).toBe(2);
+    });
+
+    it.each([
+      {
+        reason: 'expired',
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+        expired: true,
+      },
+      {
+        reason: 'rate-limited',
+        errorCategory: 'RATE_LIMIT',
+        validationResult: 'NOT_RUN',
+        expired: false,
+      },
+      {
+        reason: 'quota unavailable',
+        errorCategory: 'PROVIDER_ERROR',
+        validationResult: 'NOT_RUN',
+        expired: false,
+      },
+    ] as const)(
+      'denies lesson retries when $reason',
+      async ({ errorCategory, validationResult, expired }) => {
+        const f = await textOperationFixture();
+        const first = await f.repo.admit(f.input);
+        await f.repo.record({
+          operation: f.input,
+          permit: first,
+          measurement: { ...f.qualityFailure, errorCategory, validationResult },
+          requestFinished: true,
+        });
+        if (expired) {
+          const row = await client.personalLearningCallAdmission.findUniqueOrThrow({
+            where: { id: first.id },
+            select: { admittedAt: true },
+          });
+          await client.personalLearningCallAdmission.update({
+            where: { id: first.id },
+            data: { admittedAt: new Date(row.admittedAt.getTime() - 91_000) },
+          });
+        }
+        await expect(f.repo.admit({ ...f.input, attempt: 2 })).rejects.toMatchObject({
+          code: 'CONFLICT',
+        });
+        expect(await client.personalLearningCallAdmission.count()).toBe(1);
+      },
+    );
+
     it('text operation: actual overspend raises the shared reservation and blocks the next call', async () => {
       const f = await textOperationFixture();
       const permit = await f.repo.admit(f.input);
@@ -2365,6 +2638,52 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       expect(await client.personalLearningCallAdmission.count()).toBe(1);
     });
+    it('disallows a new reservation when the dedicated staging evaluation has spent its cumulative budget', async () => {
+      const f = await textOperationFixture();
+      const operation = {
+        ...f.input,
+        policy: { ...f.input.policy, dailyCostLimitUsdMicros: 10_000_000 },
+      };
+      const keys = [
+        'APP_ENV',
+        'VERCEL_ENV',
+        'MANABERU_STAGING_EVALUATION_STARTED_AT',
+        'PERSONAL_LEARNING_LESSON_ADMISSION',
+      ] as const;
+      const previous = keys.map((key) => [key, process.env[key]] as const);
+      try {
+        process.env['APP_ENV'] = 'staging';
+        process.env['VERCEL_ENV'] = 'preview';
+        process.env['MANABERU_STAGING_EVALUATION_STARTED_AT'] = new Date(
+          Date.now() - 60_000,
+        ).toISOString();
+        process.env['PERSONAL_LEARNING_LESSON_ADMISSION'] = JSON.stringify(operation.policy);
+        const first = await f.repo.admit(operation);
+        await f.repo.record({
+          operation,
+          permit: first,
+          measurement: f.measurement,
+          requestFinished: true,
+        });
+        await client.personalLearningCallAdmission.update({
+          where: { id: first.id },
+          data: { reservedCostUsdMicros: 4_999_999n },
+        });
+        await expect(
+          f.repo.admit({ ...operation, operationId: randomUUID() }),
+        ).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+          message: 'staging evaluation budget reached',
+        });
+        expect(await client.personalLearningCallAdmission.count()).toBe(1);
+      } finally {
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
     it('text operation: missing price and daily reservation overflow do not create permits', async () => {
       const f = await textOperationFixture();
       await expect(f.repo.admit({ ...f.input, pricingRegistry: [] })).rejects.toThrow();

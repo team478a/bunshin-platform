@@ -8,8 +8,18 @@ import { resolvePersonalLearningRequestActor } from '../services/personal-learni
 import { MANABERU_SERVICE_SLUG } from '../services/service-auth-brand';
 import { boundedLearningJson } from './personal-learning-request';
 import { enqueueAiTrainingEvaluation } from '../services/ai-training-evaluation-queue';
-import { prepareLearningLesson } from '../services/personal-learning-lesson-candidate';
+import { resolvePersonalLearningOfferContext } from '../services/personal-learning-extended-scope';
+import {
+  interactiveLessonAdmitted,
+  prepareLearningLesson,
+} from '../services/personal-learning-lesson-candidate';
 
+const proposalRequest = z
+  .object({
+    assignmentId: z.string().uuid(),
+    operationId: z.string().uuid(),
+  })
+  .strict();
 const body = z.discriminatedUnion('action', [
   z
     .object({
@@ -36,13 +46,8 @@ const body = z.discriminatedUnion('action', [
       text: z.string().trim().min(1).max(10_000),
     })
     .strict(),
-  z
-    .object({
-      action: z.literal('NEXT_PROPOSAL'),
-      assignmentId: z.string().uuid(),
-      operationId: z.string().uuid(),
-    })
-    .strict(),
+  proposalRequest.extend({ action: z.literal('NEXT_PROPOSAL') }),
+  proposalRequest.extend({ action: z.literal('RECOVERY_PROPOSAL') }),
   z
     .object({
       action: z.literal('NEXT_CONFIRM'),
@@ -111,6 +116,20 @@ export async function learningPracticeResponse(
       (input.action === 'NOTE' && input.text.length > 500)
     )
       throw new ApplicationError('VALIDATION_ERROR', 'invalid practice note');
+    if (input.action === 'RECOVERY_PROPOSAL') {
+      if (!simpleStart)
+        throw new ApplicationError('NOT_FOUND', 'guided review generation unavailable');
+      const { serviceProgramId, offerPolicy } = await resolvePersonalLearningOfferContext(actor);
+      if (offerPolicy !== 'AI_SKILL_V1' || !interactiveLessonAdmitted(actor, serviceProgramId))
+        throw new ApplicationError('NOT_FOUND', 'guided review generation unavailable');
+      const saved = await repo.createRecoveryPracticeRequest({
+        actor,
+        assignmentId: input.assignmentId,
+        operationId: input.operationId,
+      });
+      await prepareLearningLesson(actor, saved.id, saved.revision, input.operationId, true, true);
+      return Response.json({ data: await repo.readPractice(actor) }, { headers });
+    }
     if (input.action === 'NEXT_PROPOSAL') {
       const nextRequest = await repo.createNextPracticeRequest({
         actor,
