@@ -289,7 +289,11 @@ export class PrismaSocialPublicationIntents {
             encryptedToken: { not: null },
             grants: { some: { bunshinId: intent.bunshinId } },
           },
-          select: { id: true, externalAccountId: true },
+          select: {
+            id: true,
+            externalAccountId: true,
+            grants: { where: { bunshinId: intent.bunshinId }, select: { id: true } },
+          },
         }),
         tx.missionContentVariant.findFirst({
           where: {
@@ -327,10 +331,12 @@ export class PrismaSocialPublicationIntents {
           select: { id: true, requestId: true, completedStorageKey: true },
         }),
       ]);
+      const grantId = connection?.grants[0]?.id;
       if (
         intent.approvalExpiresAt <= now ||
         !profile ||
         !connection ||
+        !grantId ||
         !variant ||
         selection?.variantId !== variant.id ||
         !media
@@ -340,7 +346,7 @@ export class PrismaSocialPublicationIntents {
         where: { id: intent.id },
         data: { status: 'PROCESSING', lastAttemptAt: now },
       });
-      return { terminal: false as const, intent, owner, connection, media };
+      return { terminal: false as const, intent, owner, connection, grantId, media };
     });
   }
 
@@ -359,8 +365,61 @@ export class PrismaSocialPublicationIntents {
   }
 
   /** Persist UNKNOWN before media_publish so a lost response can never trigger an automatic resend. */
-  async beginAmbiguousPublish(intentId: string, containerId: string) {
-    const changed = await this.client.socialPublicationIntent.updateMany({
+  async beginAmbiguousPublish(intentId: string, containerId: string, grantId: string) {
+    await this.client.$transaction(async (tx) => {
+      const intent = await tx.socialPublicationIntent.findFirst({
+        where: { id: intentId, status: 'PROCESSING', containerId },
+      });
+      if (!intent) throw new ApplicationError('CONFLICT', 'publication is not publishable');
+      const owner: SocialAccountConnectionOwner = {
+        workspaceId: intent.workspaceId,
+        serviceId: intent.groupId,
+        groupMembershipId: intent.groupMembershipId,
+        userId: intent.ownerUserId,
+        bunshinId: intent.bunshinId,
+      };
+      // disconnect deletes this same row. Its commit either removes the row before
+      // this lock can be acquired, or follows the committed UNKNOWN transition.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM social_account_connection_grants
+        WHERE id = ${grantId}::uuid
+          AND workspace_id = ${owner.workspaceId}::uuid
+          AND group_id = ${owner.serviceId}::uuid
+          AND group_membership_id = ${owner.groupMembershipId}::uuid
+          AND user_id = ${owner.userId}::uuid
+          AND bunshin_id = ${owner.bunshinId}::uuid
+          AND connection_id = ${intent.connectionId}::uuid
+        FOR UPDATE
+      `;
+      if (!locked.length) unavailable();
+      const now = new Date();
+      await this.requireAuthorized(tx, owner, now);
+      const connection = await tx.socialAccountConnection.findFirst({
+        where: {
+          ...ownerWhere(owner),
+          id: intent.connectionId,
+          platform: 'INSTAGRAM',
+          status: 'CONNECTED',
+          tokenExpiresAt: { gt: now },
+          encryptedToken: { not: null },
+        },
+        select: { id: true },
+      });
+      if (!connection || intent.approvalExpiresAt <= now) unavailable();
+      await this.markAwaitingPublishResult(tx, intentId, containerId);
+    });
+  }
+
+  async recordPreviouslyPublished(intentId: string, containerId: string) {
+    await this.markAwaitingPublishResult(this.client, intentId, containerId);
+  }
+
+  private async markAwaitingPublishResult(
+    tx: Prisma.TransactionClient,
+    intentId: string,
+    containerId: string,
+  ) {
+    const changed = await tx.socialPublicationIntent.updateMany({
       where: { id: intentId, status: 'PROCESSING', containerId },
       data: { status: 'UNKNOWN', failureCategory: 'AWAITING_PUBLISH_RESULT' },
     });
