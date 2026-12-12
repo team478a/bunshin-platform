@@ -7,8 +7,13 @@ import {
   PERSONAL_LEARNING_PRACTICE_VERSION,
   PERSONAL_LEARNING_PRACTICE_MISSION,
   PERSONAL_LEARNING_PRACTICE_FEEDBACK,
+  PERSONAL_LEARNING_RECOVERY_PROPOSAL_EVENT,
+  PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX,
+  PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH,
   isPracticeFeedbackCategory,
   practiceFeedbackLabel,
+  recommendLearningInteraction,
+  type LearningInteractionRecommendation,
   validatePersonalLearningPracticeNote,
   parseStoredPersonalLearningEvidenceSubmission,
   validatePersonalLearningEvidenceReview,
@@ -28,6 +33,34 @@ const conflict = (): never => {
 };
 type Tx = Prisma.TransactionClient;
 type Assignment = Prisma.ProgramMissionAssignmentGetPayload<object>;
+
+const formatLabel: Record<LearningInteractionRecommendation['format'], string> = {
+  DECISION: '選択式の判断練習',
+  EVIDENCE_COMPARE: '資料の照合',
+  DIALOGUE: '対話練習',
+  TIMELINE: '時系列の確認',
+  SIMULATION: '業務シミュレーション',
+};
+const difficultyLabel: Record<LearningInteractionRecommendation['difficulty'], string> = {
+  GUIDED: '基礎',
+  STANDARD: '標準',
+  CHALLENGE: '応用',
+};
+
+const practiceProposal = {
+  NEXT: {
+    event: 'PERSONAL_LEARNING_NEXT_TASK_PROPOSED',
+    eventKey: 'practice-next-proposal:',
+    requestKey: 'next-',
+    evidence: 'CURRENT_STEP_EVIDENCE',
+  },
+  RECOVERY: {
+    event: PERSONAL_LEARNING_RECOVERY_PROPOSAL_EVENT,
+    eventKey: PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX,
+    requestKey: PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX,
+    evidence: 'FOLLOW_UP',
+  },
+} as const;
 
 /** Normal enrollment path; saved lesson material is not a legacy approved fixture. */
 export class PrismaPersonalLearningPracticeRepository
@@ -230,6 +263,22 @@ export class PrismaPersonalLearningPracticeRepository
     const nextCandidate = proposalRequest?.lessonCandidate
       ? this.project(proposalRequest.lessonCandidate, proposalRequest.candidateConfirmedAt)
       : null;
+    const recoveryRequest =
+      lastVerified?.status === 'READY' &&
+      lastVerified.kind === 'TEXT' &&
+      lastVerified.review?.state === 'FOLLOW_UP'
+        ? await tx.personalLearningRequest.findFirst({
+            where: { ...actor.scope, topicId: actor.topicId ?? null },
+            orderBy: { revision: 'desc' },
+          })
+        : null;
+    const recoveryCandidate =
+      recoveryRequest?.lessonCandidate &&
+      recoveryRequest.idempotencyKey ===
+        `${PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX}${row.id}:${lastVerified?.answerId}` &&
+      (await this.recoverySource(tx, actor, recoveryRequest))
+        ? this.project(recoveryRequest.lessonCandidate, null)
+        : null;
     const feedback = await tx.programActionEvent.findMany({
       where: {
         workspaceId: row.workspaceId,
@@ -259,6 +308,7 @@ export class PrismaPersonalLearningPracticeRepository
       support: await readPracticeSupportHistory(tx, actor, row.id, candidate.id),
       submissions,
       nextCandidate,
+      recoveryCandidate,
       feedback: feedback
         .map((entry) => object(entry.metadata).category)
         .filter(isPracticeFeedbackCategory),
@@ -267,24 +317,49 @@ export class PrismaPersonalLearningPracticeRepository
   createNextPracticeRequest(
     input: Parameters<PersonalLearningPracticeRepository['createNextPracticeRequest']>[0],
   ): Promise<SavedPersonalLearningRequest> {
+    return this.createPracticeProposal(input, 'NEXT');
+  }
+  createRecoveryPracticeRequest(
+    input: Parameters<PersonalLearningPracticeRepository['createRecoveryPracticeRequest']>[0],
+  ): Promise<SavedPersonalLearningRequest> {
+    return this.createPracticeProposal(input, 'RECOVERY');
+  }
+  private createPracticeProposal(
+    input: Parameters<PersonalLearningPracticeRepository['createNextPracticeRequest']>[0],
+    mode: keyof typeof practiceProposal,
+  ): Promise<SavedPersonalLearningRequest> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.operationId))
       throw new ApplicationError('VALIDATION_ERROR', 'invalid operation');
+    const recipe = practiceProposal[mode];
     return this.authorized(input.actor, true, async (tx, now) => {
       const actor = input.actor;
       await this.normalLearner(tx, actor);
       if (!(await this.policy(tx, actor)).allowed)
         throw new ApplicationError('CONFIGURATION_ERROR', 'practice policy unavailable');
       const row = await this.current(tx, actor);
-      if (!row || row.id !== input.assignmentId) return conflict();
+      if (!row || row.id !== input.assignmentId || row.status !== 'STARTED') return conflict();
       const practice = await this.projectPractice(tx, actor, row);
       const verified = practice.submissions.at(-1);
       if (
         !verified ||
         verified.status !== 'READY' ||
-        verified.review?.state !== 'CURRENT_STEP_EVIDENCE'
+        verified.review?.state !== recipe.evidence ||
+        (mode === 'RECOVERY' &&
+          (verified.kind !== 'TEXT' ||
+            !(await this.scopedRecoveryReview(
+              tx,
+              actor,
+              row.id,
+              practice.candidate,
+              verified.answerId,
+            ))))
       )
         return conflict();
-      const eventKey = `practice-next-proposal:${row.id}:${verified.answerId}`;
+      const eventKey = `${recipe.eventKey}${row.id}:${verified.answerId}`;
+      const latestRequest = await tx.personalLearningRequest.findFirst({
+        where: { ...actor.scope, ...(actor.topicId ? { topicId: actor.topicId } : {}) },
+        orderBy: { revision: 'desc' },
+      });
       const priorEvent = await tx.programActionEvent.findUnique({
         where: {
           workspaceId_groupId_idempotencyKey: {
@@ -300,6 +375,7 @@ export class PrismaPersonalLearningPracticeRepository
           priorEvent.actorUserId !== actor.actorUserId ||
           priorEvent.programEnrollmentId !== actor.scope.programEnrollmentId ||
           priorEvent.missionAssignmentId !== row.id ||
+          priorEvent.eventType !== recipe.event ||
           typeof priorId !== 'string'
         )
           return conflict();
@@ -310,7 +386,13 @@ export class PrismaPersonalLearningPracticeRepository
             id: priorId,
           },
         });
-        if (!existing) return conflict();
+        if (
+          !existing ||
+          (mode === 'RECOVERY' &&
+            (existing.id !== latestRequest?.id ||
+              !(await this.recoverySource(tx, actor, existing))))
+        )
+          return conflict();
         return {
           id: existing.id,
           revision: existing.revision,
@@ -329,14 +411,25 @@ export class PrismaPersonalLearningPracticeRepository
           id: practice.candidate.requestId,
         },
       });
-      const latestRequest = await tx.personalLearningRequest.findFirst({
-        where: { ...actor.scope, ...(actor.topicId ? { topicId: actor.topicId } : {}) },
-        orderBy: { revision: 'desc' },
-      });
-      if (!previousRequest || latestRequest?.id !== previousRequest.id) return conflict();
+      if (
+        !previousRequest ||
+        !latestRequest ||
+        previousRequest.originalText !== practice.candidate.originalText ||
+        (latestRequest.id !== previousRequest.id &&
+          (await this.recoverySource(tx, actor, latestRequest, false))?.assignmentId !== row.id)
+      )
+        return conflict();
       const review = verified.review;
       if (!review) return conflict();
-      const progress = [
+      const proposal = practice.candidate.proposal;
+      const recommendation =
+        proposal.status === 'READY' && proposal.interaction
+          ? recommendLearningInteraction(proposal.interaction, review.state)
+          : null;
+      const designHint = recommendation
+        ? `。次の実践形式の参考: ${formatLabel[recommendation.format]}・${difficultyLabel[recommendation.difficulty]}・約${recommendation.estimatedMinutes}分`
+        : '';
+      const reviewContext = [
         `前の実践で確認できた点: ${review.observed.join('／').slice(0, 140)}`,
         ...(practice.feedback?.length
           ? [
@@ -351,10 +444,30 @@ export class PrismaPersonalLearningPracticeRepository
         previousRequest.currentPosition
           ? `これまでの本人申告: ${previousRequest.currentPosition.slice(0, 100)}`
           : 'これまでの本人申告: 未入力',
-      ]
-        .join('。')
-        .slice(0, 500);
-      const revision = previousRequest.revision + 1;
+      ].join('。');
+      const previousInteraction = proposal.status === 'READY' ? proposal.interaction : undefined;
+      const previousOutcome =
+        proposal.outcome.length <= PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH
+          ? proposal.outcome
+          : undefined;
+      const recoveryContext = [
+        '【復習・同じ学習目標】未確認の点だけを基礎から練習する。前と異なる業務場面と設問を作り、別の学習目標へ進めない。',
+        ...(previousOutcome ? [`前の学習目標: ${previousOutcome}`] : []),
+        `未確認の点: ${review.notEstablished.join('／').slice(0, previousOutcome ? 42 : 90)}`,
+        `確認できた点: ${review.observed.join('／').slice(0, previousOutcome ? 22 : 55)}`,
+        `前の形式: ${previousInteraction ? formatLabel[previousInteraction.format] : '実務課題'}`,
+        ...(previousInteraction
+          ? [
+              `前の場面: ${previousInteraction.scenario.slice(0, previousOutcome ? 24 : 65)}`,
+              `前の設問: ${previousInteraction.question.slice(0, previousOutcome ? 24 : 65)}`,
+            ]
+          : []),
+        `補習の参考: ${review.nextAction.slice(0, previousOutcome ? 30 : 60)}`,
+      ].join('。');
+      const progress =
+        (mode === 'RECOVERY' ? recoveryContext : reviewContext).slice(0, 500 - designHint.length) +
+        designHint;
+      const revision = latestRequest.revision + 1;
       const requestId = randomUUID();
       const saved = await tx.personalLearningRequest.create({
         data: {
@@ -367,7 +480,8 @@ export class PrismaPersonalLearningPracticeRepository
           toolDescription: previousRequest.toolDescription,
           experienceDescription: previousRequest.experienceDescription,
           currentPosition: progress,
-          idempotencyKey: `next-${row.id}-${verified.answerId}`,
+          idempotencyKey:
+            mode === 'RECOVERY' ? eventKey : `${recipe.requestKey}${row.id}-${verified.answerId}`,
           digest: createHash('sha256')
             .update(`${row.id}:${verified.answerId}:${practice.candidate.id}:${progress}`)
             .digest('hex'),
@@ -381,7 +495,7 @@ export class PrismaPersonalLearningPracticeRepository
           programEnrollmentId: actor.scope.programEnrollmentId,
           missionAssignmentId: row.id,
           actorUserId: actor.actorUserId,
-          eventType: 'PERSONAL_LEARNING_NEXT_TASK_PROPOSED',
+          eventType: recipe.event,
           sourceResourceType: 'PERSONAL_LEARNING_REQUEST',
           sourceResourceId: saved.id,
           idempotencyKey: eventKey,
@@ -392,6 +506,7 @@ export class PrismaPersonalLearningPracticeRepository
             requestRevision: saved.revision,
             sourceCandidateId: practice.candidate.id,
             sourceAnswerId: verified.answerId,
+            ...(mode === 'RECOVERY' ? { goalId: practice.goalId, planId: practice.planId } : {}),
           },
         },
       });
@@ -490,6 +605,7 @@ export class PrismaPersonalLearningPracticeRepository
       if (
         row?.id !== input.requestId ||
         row.revision !== input.requestRevision ||
+        row.idempotencyKey.startsWith(PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX) ||
         !row.lessonCandidate ||
         !row.candidateConfirmedAt
       )
