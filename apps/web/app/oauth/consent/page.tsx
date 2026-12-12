@@ -53,6 +53,15 @@ export default async function OAuthConsentPage({
   }
   if (value.kind === 'login') redirect(`/login?returnTo=${encodeURIComponent(value.returnTo)}`);
   if (value.kind === 'redirect') redirect(value.url);
+  if (value.kind === 'reconnect')
+    return (
+      <PublicShell narrow>
+        <section className="auth-panel" role="alert">
+          <h1>外部アプリとの再接続が必要です</h1>
+          <p>接続元のアプリで既存の接続を解除し、接続をやり直してください。</p>
+        </section>
+      </PublicShell>
+    );
   return (
     <PublicShell narrow>
       {value.kind === 'consent' ? (
