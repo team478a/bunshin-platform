@@ -110,6 +110,49 @@ describe('external tracking admin HTTP', () => {
     expect(body).toContain('https://example.jp/product?ref=member-a');
   });
 
+  it.each(['=1', '+1', '-1', '@A1', '   =1', '\t=1', '\u0001＠A1', '＝1', '－1'])(
+    '全エクスポートの文字列セルを式評価から保護する %j',
+    async (displayName) => {
+      const configuration = {
+        links: [{ name: displayName }],
+        usages: [{ groupMembership: { user: { displayName } } }],
+        results: [{ memberIdentity: { groupMembership: { user: { displayName } } } }],
+      };
+      state.listConfiguration.mockResolvedValue(configuration);
+      for (const kind of Object.keys(configuration)) {
+        const response = await exportExternalTrackingResponse(
+          request(`/api/workspaces/${id}/external-tracking/export?groupId=${id}&kind=${kind}`),
+          id,
+        );
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain(`"'${displayName}"`);
+      }
+    },
+  );
+
+  it('成果CSVの表示名・日時・正負の数値を維持する', async () => {
+    const displayName = '田中 "テスト"\nチーム';
+    state.listConfiguration.mockResolvedValue({
+      results: [
+        {
+          count: 3,
+          amountMinor: -500,
+          occurredAt: new Date('2026-08-26T00:00:00Z'),
+          currency: 'JPY',
+          memberIdentity: { groupMembership: { user: { displayName } } },
+        },
+      ],
+    });
+    const response = await exportExternalTrackingResponse(
+      request(`/api/workspaces/${id}/external-tracking/export?groupId=${id}&kind=results`),
+      id,
+    );
+    expect(response.status).toBe(200);
+    const csv = await response.text();
+    expect(csv).toContain('"2026-08-26T00:00:00.000Z"');
+    expect(csv).toContain('"3","-500","JPY","田中 ""テスト""\nチーム"');
+  });
+
   it('許可domain外URLを保存しない', async () => {
     const response = await createExternalTrackingLinkResponse(
       request(`/api/workspaces/${id}/external-tracking/links`, {

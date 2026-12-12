@@ -2,6 +2,7 @@ import 'server-only';
 import { requestIdFromHeader } from '@bunshin/observability';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { z } from 'zod';
+import { neutralizeCsvFormula } from './csv-formula-safety';
 import {
   externalTrackingResponse as respond,
   externalTrackingService as service,
@@ -25,9 +26,11 @@ const csvCell = (value: unknown) => {
   const text =
     value instanceof Date
       ? value.toISOString()
-      : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-        ? String(value)
-        : '';
+      : typeof value === 'string'
+        ? neutralizeCsvFormula(value)
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : '';
   return `"${text.replaceAll('"', '""')}"`;
 };
 

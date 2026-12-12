@@ -4,6 +4,7 @@ import { requestIdFromHeader } from '@bunshin/observability';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { currentUserProvider } from '../auth/current-user';
 import { currentLineEnvironment } from '../line/secure-configuration';
+import { neutralizeCsvFormula } from './csv-formula-safety';
 
 const stageLabels = {
   REGISTERED: '登録',
@@ -28,8 +29,7 @@ function parseDate(value: string | null, end: boolean) {
 }
 
 export function safeCsvCell(value: string | number | null): string {
-  let text = value === null ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  const text = neutralizeCsvFormula(value === null ? '' : String(value));
   return `"${text.replace(/"/g, '""').replace(/[\r\n]+/g, ' ')}"`;
 }
 
