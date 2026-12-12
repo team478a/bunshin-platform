@@ -1,5 +1,7 @@
 # BUNSHIN Platform 実装ロードマップ
 
+全体の進捗・優先順位はこのロードマップ、各作業の最新状態・未完了事項・次の作業は GitHub Issue、実装差分・検証結果は関連 PR から確認する。新規チャットでは [AGENTS.md の開発手順](../AGENTS.md#12-github-development-workflow)から再開し、[未完了 Issue](https://github.com/team478a/bunshin-platform/issues?q=is%3Aissue+is%3Aopen)、[未マージ PR](https://github.com/team478a/bunshin-platform/pulls?q=is%3Apr+is%3Aopen)、[`main` の最新コミット](https://github.com/team478a/bunshin-platform/commits/main/)を照合する。
+
 更新（2026-10-17）：このマナベル動的AI研修ロードマップの仕様正本は、田中が最新版として指定した本線化指示書v4と決定記録。v1〜v3は参照せず、v4で更新された項目を優先する。
 
 PR-E（対応範囲の拡大）は`docs/ai-training/MANABERU_PR_E_IMPLEMENTATION_REPORT.md`を参照。最初の提案と追加質問後の再提案に共通の提案方針を適用し、`extendedScope`がOFFならv2、ONならv3をサーバー側で選択する。実践中の相談を同じ画面のチャット表示へ統合し、既存の保護された相談画像保存を再利用する。PR-EはDraftで確認待ち。モック評価は構造・分岐の確認であり、実AI品質評価・実受講者効果・本番リリースを意味しない。
@@ -862,3 +864,7 @@ Registration
 [共通・SOCIAL・ハッシー固有の再監査と設計](HASSY_SHARED_CAPABILITY_BOUNDARY_DESIGN.md)を参照。#1426後の次作業は、固定Hassy定義・明示的なService profile選択の分離（B1）、集計の重複整理（B2）を優先する。その後、有効紹介の証拠/確定保存（B3）、既存SNS支援の不足分拡張（B4）、既存観測への接続・ガイド・限定運用（B5）へ進む。
 
 質問・回答別支援・採用/完了/見送り・抑制・Scheduler・支援結果観測は既存実装を再利用する。共通の仕組みとSNSの意味・Service固有の初期値を区別し、他サービスの成長段階をHassyの5段階へ固定しない。今回の設計追記はコード分離や本番反映の完了を意味しない。
+
+## 2026-12-11: マナベル個別教材 P0 の構造化形式
+
+既存 DYNAMIC_V1 を中核とし、本人の学習状況に応じた構造化教材を候補・実践の同版保存と認可に載せる。研究で制作した固定教材は比較と回帰に使う。実装・実Providerによる生成、隔離での接続、本番提供はそれぞれの証拠で管理する。 [個別体験教材のADR](ai-training/ADR_MANABERU_PERSONALIZED_INTERACTIVE_P0.md)

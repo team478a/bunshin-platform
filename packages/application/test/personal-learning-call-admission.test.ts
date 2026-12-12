@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parsePersonalLearningCallAdmissionPolicy,
   reservePersonalLearningCallCost,
+  readManaberuStagingEvaluation,
 } from '../src/personal-learning-call-admission';
 const policy = {
   workspaceId: '00000000-0000-4000-8000-000000000001',
@@ -33,6 +34,7 @@ describe('Pilot admission policy', () => {
     { ...policy, model: ' secret ' },
     { ...policy, workspaceId: 'other' },
     { ...policy, provider: 'unknown' },
+    { ...policy, lessonOutput: 'UNKNOWN' },
   ])('fails closed for invalid configuration', (input) => {
     expect(parsePersonalLearningCallAdmissionPolicy(input)).toBeNull();
   });
@@ -43,6 +45,31 @@ describe('Pilot admission policy', () => {
       provider: 'google',
       model: policy.model,
     });
+  });
+  it('permits an explicit interactive lesson contract without changing budget fields', () => {
+    expect(
+      parsePersonalLearningCallAdmissionPolicy({ ...policy, lessonOutput: 'INTERACTIVE_V1' }),
+    ).toEqual({ ...policy, provider: 'openai', lessonOutput: 'INTERACTIVE_V1' });
+  });
+  it('allows the approved staging evaluation window across UTC midnight', () => {
+    const started = '2026-12-10T23:45:00Z';
+    const nextDay = new Date('2026-12-11T00:15:00Z');
+    const environment = {
+      APP_ENV: 'staging',
+      VERCEL_ENV: 'preview',
+      MANABERU_STAGING_EVALUATION_STARTED_AT: started,
+      PERSONAL_LEARNING_LESSON_ADMISSION: JSON.stringify(policy),
+    };
+    expect(readManaberuStagingEvaluation(environment, nextDay)).toMatchObject({
+      startedAt: new Date(started),
+      policy: expect.objectContaining({ serviceProgramId: policy.serviceProgramId }),
+    });
+    expect(
+      readManaberuStagingEvaluation({ ...environment, APP_ENV: 'production' }, nextDay),
+    ).toBeNull();
+    expect(() =>
+      readManaberuStagingEvaluation(environment, new Date('2026-12-11T23:45:00Z')),
+    ).toThrow('staging evaluation authorization unavailable');
   });
   it('reserves the conservative request ceiling with the current exact price', () => {
     expect(

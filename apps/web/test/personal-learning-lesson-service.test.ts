@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { validateLearningLessonProposal } from '@bunshin/application';
 const f = vi.hoisted(() => ({
   request: vi.fn(),
   prior: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('@bunshin/database', () => ({
   prisma: { personalLearningCallAdmission: { findUnique: f.cost } },
   PrismaLearningCandidateRepository: class {
     readCandidate = f.prior;
+    readLessonRequest = f.request;
     save = f.save;
   },
   PrismaPersonalLearningRequestRepository: class {
@@ -50,6 +52,7 @@ vi.mock('../src/services/personal-learning-extended-scope', () => ({
   resolvePersonalLearningExtendedScope: f.extendedScope,
   resolvePersonalLearningOfferContext: async (...args: unknown[]) => ({
     offerPolicy: 'AI_SKILL_V1',
+    serviceProgramId: id,
     browserMaterials: f.browserMaterials(),
     extendedScope: await f.extendedScope(...args),
   }),
@@ -78,6 +81,19 @@ const proposal = {
   evidence: ['見出し'],
   criteria: ['希望に合う'],
 };
+const measurement = {
+  provider: 'openai',
+  model,
+  inputTokens: 100,
+  outputTokens: 50,
+  cachedInputTokens: 0,
+  latencyMs: 10,
+  success: true,
+  errorCategory: null,
+  validationResult: 'PASSED',
+  fallbackUsed: false,
+  occurredAt: new Date().toISOString(),
+} as const;
 describe('lesson generation composition', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -151,19 +167,7 @@ describe('lesson generation composition', () => {
     ]);
     f.generate.mockResolvedValue({
       value: proposal,
-      measurement: {
-        provider: 'openai',
-        model,
-        inputTokens: 100,
-        outputTokens: 50,
-        cachedInputTokens: 0,
-        latencyMs: 10,
-        success: true,
-        errorCategory: null,
-        validationResult: 'PASSED',
-        fallbackUsed: false,
-        occurredAt: new Date().toISOString(),
-      },
+      measurement,
       requestFinished: true,
     });
   });
@@ -240,6 +244,103 @@ describe('lesson generation composition', () => {
     );
   });
 
+  it.each([
+    {
+      role: '営業',
+      deviceType: 'PC',
+      experienceDescription: '提案後の顧客応対を担当。AIは初めて。',
+      source: '物流から回答した出荷可否',
+      draft: '先方が希望する納期を確約する',
+      decision: '確約せず、回答する日を伝える',
+      criterion: '承認された日程だけを確約する',
+      format: 'DIALOGUE',
+    },
+    {
+      role: '経理',
+      deviceType: 'PC',
+      experienceDescription: '消込を担当。AIも照合に使っている。',
+      source: '入金明細と2件の請求書',
+      draft: '差額の理由を手数料と断定する',
+      decision: '差額を記録し、手数料の根拠を確認する',
+      criterion: '入金の確認と費目の確定を区別する',
+      format: 'SIMULATION',
+    },
+    {
+      role: '飲食店',
+      deviceType: 'SMARTPHONE',
+      experienceDescription: 'スマートフォンで予約と当日の仕込みを管理。',
+      source: '確定予約一覧と追加分の問い合わせ',
+      draft: '問い合わせ分をすべて確定数に加える',
+      decision: '確定数と追加希望を別々に集計する',
+      criterion: '確定分と仮の不足数を区別する',
+      format: 'EVIDENCE_COMPARE',
+    },
+  ])('passes the $role evidence and saves a validated mock follow-up', async (profile) => {
+    const request = {
+      id,
+      revision: 2,
+      originalText: 'AIの下書きを根拠と照合する',
+      deviceType: profile.deviceType,
+      toolDescription: 'AIチャット',
+      experienceDescription: profile.experienceDescription,
+      currentPosition: `前回の根拠: ${profile.source}。次の実践形式の参考: 応用`,
+      createdAt: '2026-10-13T00:00:00Z',
+    };
+    const interactiveProposal = validateLearningLessonProposal({
+      ...proposal,
+      outcome: profile.criterion,
+      practice: [profile.decision],
+      evidence: [profile.source],
+      criteria: [profile.criterion],
+      interaction: {
+        version: 'LEARNING_INTERACTIVE_V1',
+        format: profile.format,
+        difficulty: 'CHALLENGE',
+        estimatedMinutes: 6,
+        title: `${profile.role}の判断練習`,
+        objective: profile.criterion,
+        scenario: profile.experienceDescription,
+        sources: [{ label: '確認する資料', text: profile.source }],
+        question: '確認後に取る行動を選ぶ',
+        options: [
+          { id: 'review', label: profile.decision, feedback: profile.criterion },
+          { id: 'assume', label: profile.draft, feedback: '確定情報を見直してください。' },
+        ],
+        correctOptionId: 'review',
+        criterion: profile.criterion,
+      },
+    });
+    f.request.mockResolvedValue(request);
+    f.generate.mockResolvedValue({
+      value: interactiveProposal,
+      measurement,
+      requestFinished: true,
+    });
+
+    await expect(prepareLearningLesson(actor, id, 2, id)).resolves.toEqual({ id: 'candidate' });
+    expect(f.generate).toHaveBeenCalledOnce();
+    const call = f.generate.mock.calls[0]?.[0] as { body: string };
+    const envelope = JSON.parse(call.body) as { input: { role: string; content: string }[] };
+    const learnerInput = envelope.input.find(({ role }) => role === 'user');
+    if (!learnerInput) throw new Error('missing learner input');
+    const context: unknown = JSON.parse(learnerInput.content);
+    expect(context).toMatchObject({
+      originalText: request.originalText,
+      deviceType: request.deviceType,
+      experienceDescription: request.experienceDescription,
+      currentPosition: request.currentPosition,
+    });
+    expect(f.record).toHaveBeenCalledOnce();
+    expect(f.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor,
+        request,
+        proposal: interactiveProposal,
+        usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
+      }),
+    );
+  });
+
   it('reuses a saved candidate without resolving or calling AI', async () => {
     const saved = { id: 'saved', requestId: id, requestRevision: 1 };
     f.prior.mockResolvedValue(saved);
@@ -253,6 +354,88 @@ describe('lesson generation composition', () => {
     expect(f.admit).not.toHaveBeenCalled();
     expect(f.reserve).not.toHaveBeenCalled();
   });
+  it('opts into interactive output and retries a measured quality failure exactly once', async () => {
+    const admission = JSON.parse(process.env['PERSONAL_LEARNING_LESSON_ADMISSION']!) as object;
+    vi.stubEnv(
+      'PERSONAL_LEARNING_LESSON_ADMISSION',
+      JSON.stringify({ ...admission, lessonOutput: 'INTERACTIVE_V1' }),
+    );
+    f.admit.mockResolvedValueOnce({
+      id,
+      operationHash: 'f'.repeat(64),
+      maxRequestBytes: 16000,
+      maxOutputTokens: 2000,
+    });
+    f.generate.mockResolvedValueOnce({
+      value: null,
+      requestFinished: true,
+      measurement: {
+        ...measurement,
+        success: false,
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+      },
+    });
+
+    await expect(prepareLearningLesson(actor, id, 1, id)).resolves.toEqual({ id: 'candidate' });
+    expect(f.admit).toHaveBeenNthCalledWith(1, expect.objectContaining({ attempt: 1 }));
+    expect(f.admit).toHaveBeenNthCalledWith(2, expect.objectContaining({ attempt: 2 }));
+    expect(f.record).toHaveBeenCalledTimes(2);
+    expect(f.settle).toHaveBeenCalledTimes(2);
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(f.generate).toHaveBeenCalledWith(expect.objectContaining({ interactiveOutput: true }));
+    expect(f.save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
+        promptVersion: expect.stringMatching(/-interactive-v1$/),
+      }),
+    );
+  });
+
+  it('stops after two failed outputs and never saves a candidate', async () => {
+    const admission = JSON.parse(process.env['PERSONAL_LEARNING_LESSON_ADMISSION']!) as object;
+    vi.stubEnv(
+      'PERSONAL_LEARNING_LESSON_ADMISSION',
+      JSON.stringify({ ...admission, lessonOutput: 'INTERACTIVE_V1' }),
+    );
+    f.generate.mockResolvedValue({
+      value: null,
+      requestFinished: true,
+      measurement: {
+        ...measurement,
+        success: false,
+        errorCategory: 'INVALID_RESPONSE',
+        validationResult: 'FAILED',
+      },
+    });
+    await expect(prepareLearningLesson(actor, id, 1, id)).rejects.toMatchObject({
+      code: 'AI_PROVIDER_UNAVAILABLE',
+    });
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(f.record).toHaveBeenCalledTimes(2);
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
+  it('retains the measured cost and leaves no candidate when quality validation fails', async () => {
+    const failure = {
+      ...measurement,
+      success: false,
+      errorCategory: 'INVALID_RESPONSE',
+      validationResult: 'FAILED',
+    };
+    f.generate.mockResolvedValue({ value: null, measurement: failure, requestFinished: true });
+
+    await expect(prepareLearningLesson(actor, id, 1, id)).rejects.toMatchObject({
+      code: 'AI_PROVIDER_UNAVAILABLE',
+    });
+    expect(f.record).toHaveBeenCalledWith(
+      expect.objectContaining({ measurement: failure, requestFinished: true }),
+    );
+    expect(f.settle).toHaveBeenCalledOnce();
+    expect(f.generate).toHaveBeenCalledOnce();
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
   it('never saves output after cost recording fails and retains Provider reservation', async () => {
     f.record.mockRejectedValue(new Error('synthetic persistence failure'));
     f.cost.mockResolvedValue({ reservedCostUsdMicros: 48000n, settledAt: null });
