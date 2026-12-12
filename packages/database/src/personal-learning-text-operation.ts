@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { ApplicationError } from '@bunshin/shared';
 import {
   PERSONAL_LEARNING_CONVERSATION_VERSION,
+  PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX,
   validatePersonalLearningTextOperation,
   validateAiCallMeasurement,
   estimateAiCallCost,
@@ -31,6 +32,7 @@ const digest = (v: unknown) =>
       ),
     )
     .digest('hex');
+const lessonRetryAdmissionWindowMs = 90_000;
 const bodyHash = (input: PersonalLearningTextOperation) =>
   digest([
     input.requestId,
@@ -49,6 +51,7 @@ interface Context {
   version: 'LEARNING_TEXT_OPERATION_V1';
   bodyHash: string;
   operationKind: PersonalLearningTextOperation['operationKind'];
+  attempt?: number;
   actorKeyHash: string;
   programEnrollmentId: string;
   provider: string;
@@ -456,6 +459,13 @@ export class PrismaPersonalLearningTextOperationRepository
           });
           if (wish?.id !== input.requestId || wish.revision !== input.expectedRequestRevision)
             throw new ApplicationError('CONFLICT', 'learning wish changed');
+          if (
+            input.operationKind === 'LESSON_GENERATION' &&
+            wish.idempotencyKey.startsWith(PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX) &&
+            (!(await this.policy(tx, input.actor)).allowed ||
+              !(await this.recoverySource(tx, input.actor, wish)))
+          )
+            throw new ApplicationError('CONFLICT', 'recovery evidence changed');
           if (input.operationKind === 'PERSONA_INFERENCE') {
             const profile = await tx.personalLearningPersonaProfile.findFirst({
               where: {
@@ -484,6 +494,9 @@ export class PrismaPersonalLearningTextOperationRepository
           })
         )
           throw new ApplicationError('CONFLICT', 'learning attempt already admitted');
+        if (input.operationKind === 'LESSON_GENERATION' && input.attempt > 2)
+          throw new ApplicationError('CONFLICT', 'lesson retry limit reached');
+        let firstLessonAttemptAt: Date | undefined;
         if (input.attempt > 1) {
           const prior = await tx.personalLearningCallAdmission.findFirst({
             where: { ...scope, operationHash: operationHash(input, input.attempt - 1) },
@@ -496,6 +509,16 @@ export class PrismaPersonalLearningTextOperationRepository
             c.measurement?.success !== false
           )
             throw new ApplicationError('CONFLICT', 'learning attempt is not retryable');
+          if (input.operationKind === 'LESSON_GENERATION') {
+            if (
+              c.requestFinished !== true ||
+              c.measurement.validationResult !== 'FAILED' ||
+              (c.measurement.errorCategory !== 'INVALID_RESPONSE' &&
+                c.measurement.errorCategory !== 'VALIDATION_FAILURE')
+            )
+              throw new ApplicationError('CONFLICT', 'lesson retry requires a quality failure');
+            firstLessonAttemptAt = prior.admittedAt;
+          }
         }
         if (input.provider === 'google' && input.operationKind === 'LESSON_GENERATION')
           await reconcileGoogleLessonCosts(tx, scope);
@@ -509,6 +532,11 @@ export class PrismaPersonalLearningTextOperationRepository
         const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
         if (!clock)
           throw new ApplicationError('DATABASE_UNAVAILABLE', 'learning clock unavailable');
+        if (
+          firstLessonAttemptAt &&
+          clock.now.getTime() - firstLessonAttemptAt.getTime() >= lessonRetryAdmissionWindowMs
+        )
+          throw new ApplicationError('CONFLICT', 'lesson retry window closed');
         const reservation = await reserveLearningProgramBudget(tx, {
           policy: input.policy,
           provider: input.provider,
@@ -550,6 +578,7 @@ export class PrismaPersonalLearningTextOperationRepository
           version: 'LEARNING_TEXT_OPERATION_V1',
           bodyHash: bodyHash(input),
           operationKind: input.operationKind,
+          attempt: input.attempt,
           actorKeyHash: createHash('sha256').update(input.actor.scope.userId).digest('hex'),
           programEnrollmentId: input.actor.scope.programEnrollmentId,
           provider: input.provider,
@@ -613,6 +642,7 @@ export class PrismaPersonalLearningTextOperationRepository
           row.serviceProgramId !== op.policy.serviceProgramId ||
           row.operationHash !== operationHash(op) ||
           c.bodyHash !== bodyHash(op) ||
+          (c.attempt !== undefined && c.attempt !== op.attempt) ||
           c.provider !== m.provider ||
           c.model !== m.model ||
           c.maxRequestBytes !== input.permit.maxRequestBytes ||

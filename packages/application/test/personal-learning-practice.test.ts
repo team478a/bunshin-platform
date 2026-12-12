@@ -4,7 +4,9 @@ import {
   validatePersonalLearningEvidenceReview,
   validatePersonalLearningEvidenceSubmission,
   validatePersonalLearningPracticeNote,
+  validateRecoveryLessonProposal,
 } from '../src/personal-learning-practice';
+import type { LearningInteractiveMaterial } from '../src/personal-learning-interactive-material';
 describe('practice self-report note', () => {
   it('accepts a short report without assigning completion or skills', () => {
     expect(() =>
@@ -21,6 +23,101 @@ describe('practice self-report note', () => {
     ['報告', 1000],
   ] as const)('rejects invalid report/revision (%s, %s)', (text, revision) => {
     expect(() => validatePersonalLearningPracticeNote(text, revision)).toThrow();
+  });
+});
+
+describe('recovery lesson quality', () => {
+  const previous: LearningInteractiveMaterial = {
+    version: 'LEARNING_INTERACTIVE_V1',
+    format: 'DECISION',
+    difficulty: 'STANDARD',
+    estimatedMinutes: 5,
+    title: 'AIが書いた案内の確認',
+    objective: '元の案内資料で確かめる',
+    scenario: 'AIが書いた会議案内を送る前に確認します。',
+    sources: [{ label: '会議案内', text: '来週月曜日の午後です。' }],
+    question: '最初に確認する情報は何ですか？',
+    options: [
+      { id: 'date', label: '日付', feedback: '元の案内と比較します。' },
+      { id: 'font', label: '書体', feedback: '日時の正しさを先に確認します。' },
+    ],
+    correctOptionId: 'date',
+    criterion: '日付が元の資料に一致している',
+  };
+  const revised: LearningInteractiveMaterial = {
+    ...previous,
+    format: 'EVIDENCE_COMPARE',
+    difficulty: 'GUIDED',
+    scenario: 'AIが書いた申込案内に締切を追加する。',
+    question: '集計表と承認済み案内のどちらで締切を確かめますか？',
+  };
+  const ready = {
+    status: 'READY',
+    reason: '資料の確かめ方を復習する',
+    questions: [],
+    outcome: previous.objective,
+    explanation: '元の資料と生成文を比べてください。',
+    example: '会議の日時が資料の記載と同じか確認する。',
+    practice: ['締切を確認する'],
+    evidence: ['確認した資料名'],
+    criteria: [previous.criterion],
+  };
+  const clarification = {
+    status: 'NEEDS_CONTEXT',
+    reason: '比較できる資料が不明です。',
+    questions: ['使える元資料は何ですか？'],
+    outcome: '',
+    explanation: '',
+    example: '',
+    practice: [],
+    evidence: [],
+    criteria: [],
+  };
+
+  it('accepts a different guided exercise and permits a clarification when context is missing', () => {
+    expect(
+      validateRecoveryLessonProposal({ ...ready, interaction: revised }, previous),
+    ).toMatchObject({
+      interaction: revised,
+    });
+    expect(validateRecoveryLessonProposal(clarification, previous).status).toBe('NEEDS_CONTEXT');
+    expect(() =>
+      validateRecoveryLessonProposal({
+        ...clarification,
+        questions: [...clarification.questions, '使用する端末は何ですか？'],
+      }),
+    ).toThrow();
+  });
+
+  it('enforces the prior objective when it fits and accepts a concise focus for a long prior objective', () => {
+    const outcome = '確認後の案内を承認済みの経路で送る';
+    const different = { ...ready, outcome, interaction: { ...revised, objective: outcome } };
+    expect(() => validateRecoveryLessonProposal(different, undefined, ready.outcome)).toThrow();
+    expect(
+      validateRecoveryLessonProposal(
+        { ...ready, interaction: revised },
+        undefined,
+        ` ${ready.outcome} `,
+      ).outcome,
+    ).toBe(ready.outcome);
+    expect(() =>
+      validateRecoveryLessonProposal(different, undefined, '習'.repeat(241)),
+    ).not.toThrow();
+  });
+
+  it.each([
+    undefined,
+    { ...revised, difficulty: 'CHALLENGE' },
+    { ...revised, format: 'DECISION' },
+    { ...revised, scenario: previous.scenario.replace('AI', 'ＡＩ') },
+    { ...revised, question: previous.question.replace('？', '?') },
+  ])('rejects missing adaptation or normalized repetition', (interaction) => {
+    expect(() =>
+      validateRecoveryLessonProposal(
+        { ...ready, ...(interaction ? { interaction } : {}) },
+        previous,
+      ),
+    ).toThrow();
   });
 });
 
