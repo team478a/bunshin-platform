@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { getServerEnvironment } from '@bunshin/config';
 import {
   personalLearningDynamicProgramAllows,
@@ -18,6 +18,10 @@ import { prisma } from '@bunshin/database';
 import { createLogger, requestIdFromHeader } from '@bunshin/observability';
 import { toApiError } from '@bunshin/shared';
 import { aiTrainingConsentPolicy } from '../services/ai-training-consent-policy';
+import {
+  aiTrainingConsentTextDigest,
+  aiTrainingConsentVersions,
+} from '../services/ai-training-consent-identity';
 import { authorizeCronRequest } from './cron-security';
 import { AesGcmLineSecretCrypto, currentLineEnvironment } from '../line/secure-configuration';
 import { LineMessagingApiAdapter } from '../line/messaging-provider';
@@ -131,7 +135,7 @@ async function run(now: Date) {
       continue;
     }
     const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
-    const consentDigest = createHash('sha256').update(consentPolicy.text).digest('hex');
+    const consentDigest = aiTrainingConsentTextDigest(consentPolicy.text);
     const s = {
       workspaceId: enrollment.workspaceId,
       groupId: enrollment.groupId,
@@ -140,7 +144,11 @@ async function run(now: Date) {
       userId: membership.userId,
     };
     const consent = await prisma.aiTrainingUsageConsent.findFirst({
-      where: { ...s, consentVersion: consentPolicy.version, textDigest: consentDigest },
+      where: {
+        ...s,
+        consentVersion: { in: aiTrainingConsentVersions(consentPolicy) },
+        textDigest: consentDigest,
+      },
       select: { id: true },
     });
     if (!consent) {
@@ -465,9 +473,7 @@ async function run(now: Date) {
       continue;
     }
     const currentConsentPolicy = aiTrainingConsentPolicy(currentOfferPolicy);
-    const currentConsentDigest = createHash('sha256')
-      .update(currentConsentPolicy.text)
-      .digest('hex');
+    const currentConsentDigest = aiTrainingConsentTextDigest(currentConsentPolicy.text);
     const stillLineConfiguration = await prisma.groupLineChannelConfiguration.findFirst({
       where: {
         id: configuration.id,
@@ -488,7 +494,7 @@ async function run(now: Date) {
     const currentConsent = await prisma.aiTrainingUsageConsent.findFirst({
       where: {
         ...s,
-        consentVersion: currentConsentPolicy.version,
+        consentVersion: { in: aiTrainingConsentVersions(currentConsentPolicy) },
         textDigest: currentConsentDigest,
       },
       select: { id: true },

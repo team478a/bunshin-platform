@@ -8,7 +8,6 @@ import {
 import { getServerEnvironment } from '@bunshin/config';
 import { createHmac, randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import { ApplicationError } from '@bunshin/shared';
 import {
   personalLearningDynamicProgramAllows,
@@ -20,6 +19,10 @@ import { GroupParticipationService } from '@bunshin/application';
 import { groupInvitationTokenHash } from '../http/group-invitations';
 import { readWebhookBody } from '../http/webhook-body';
 import { aiTrainingConsentPolicy } from '../services/ai-training-consent-policy';
+import {
+  aiTrainingConsentTextDigest,
+  aiTrainingConsentVersions,
+} from '../services/ai-training-consent-identity';
 import {
   parsePersonalLearningNudgeLineAction,
   type PersonalLearningNudgeLineAction,
@@ -303,8 +306,8 @@ export class PrismaGroupLineLearningInbox implements GroupLineLearningInboxPort 
                   programEnrollmentId: enrollment.id,
                   groupMembershipId: connection.groupMembershipId,
                   userId: connection.userId,
-                  consentVersion: consentPolicy.version,
-                  textDigest: createHash('sha256').update(consentPolicy.text).digest('hex'),
+                  consentVersion: { in: aiTrainingConsentVersions(consentPolicy) },
+                  textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
                 },
                 select: { id: true },
               })
@@ -493,8 +496,8 @@ export class PrismaGroupLineNudgeAction implements GroupLineNudgeActionPort {
                   programEnrollmentId: enrollment.id,
                   groupMembershipId: connection.groupMembershipId,
                   userId: connection.userId,
-                  consentVersion: consentPolicy.version,
-                  textDigest: createHash('sha256').update(consentPolicy.text).digest('hex'),
+                  consentVersion: { in: aiTrainingConsentVersions(consentPolicy) },
+                  textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
                 },
                 select: { consentedAt: true },
               })

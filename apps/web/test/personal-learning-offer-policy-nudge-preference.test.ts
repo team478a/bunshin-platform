@@ -39,6 +39,11 @@ vi.mock('@bunshin/database', () => ({
 }));
 
 import { personalLearningNudgePreferenceResponse } from '../src/http/personal-learning-nudge-preference';
+import { aiTrainingConsentPolicy } from '../src/services/ai-training-consent-policy';
+import {
+  aiTrainingConsentTextDigest,
+  aiTrainingConsentVersions,
+} from '../src/services/ai-training-consent-identity';
 
 describe('invalid offer policy nudge preference boundary', () => {
   beforeEach(() => {
@@ -62,6 +67,30 @@ describe('invalid offer policy nudge preference boundary', () => {
 
     expect(response.status).toBe(404);
     expect(f.consent).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+  });
+
+  it('looks up either matching current-text receipt before enabling nudges', async () => {
+    f.program.mockResolvedValue({ settings: { moduleKey: 'AI_TRAINING_V1' } });
+    f.consent.mockResolvedValue(null);
+    await personalLearningNudgePreferenceResponse(
+      new Request('https://example.test/preference', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'ENABLE', accepted: true }),
+      }),
+      'service',
+      '00000000-0000-4000-8000-000000000001',
+    );
+    const policy = aiTrainingConsentPolicy('AI_SKILL_V1');
+    expect(f.consent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          consentVersion: { in: aiTrainingConsentVersions(policy) },
+          textDigest: aiTrainingConsentTextDigest(policy.text),
+        }),
+      }),
+    );
     expect(f.update).not.toHaveBeenCalled();
   });
 });

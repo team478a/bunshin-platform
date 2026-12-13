@@ -47,6 +47,8 @@ import {
   recordAiTrainingUsageConsent,
   requireAiTrainingUsageConsent,
 } from '../src/services/ai-training-consent';
+import { aiTrainingConsentVersions } from '../src/services/ai-training-consent-identity';
+import { aiTrainingConsentPolicy } from '../src/services/ai-training-consent-policy';
 
 const trainingPage = readFileSync(
   new URL('../app/s/[serviceSlug]/training/page.tsx', import.meta.url),
@@ -211,7 +213,12 @@ describe('invalid offer policy consent boundaries', () => {
 
   it('refuses to save consent for an invalid-policy Program', async () => {
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'training participation unavailable' });
     expect(f.upsert).not.toHaveBeenCalled();
   });
@@ -220,7 +227,12 @@ describe('invalid offer policy consent boundaries', () => {
     f.program.mockResolvedValue(null);
 
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'training participation unavailable' });
     expect(f.program).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -262,13 +274,21 @@ describe('invalid offer policy consent boundaries', () => {
     ]);
     f.consentMany.mockResolvedValue([]);
     f.seatOne.mockResolvedValue({ id: 'seat' });
-    f.upsert.mockResolvedValue({ consentVersion: AI_TRAINING_AI_CONSENT_VERSION });
+    f.upsert.mockResolvedValue({
+      consentVersion: AI_TRAINING_AI_CONSENT_VERSION,
+      textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+    });
     f.consent.mockResolvedValue({ id: 'consent' });
 
     await expect(readAiTrainingParticipation('service', 'user')).resolves.toMatchObject({
       state: 'CONSENT_REQUIRED',
     });
-    await recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId });
+    await recordAiTrainingUsageConsent({
+      serviceSlug: 'service',
+      userId: 'user',
+      enrollmentId,
+      textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+    });
     await requireAiTrainingUsageConsent({
       workspaceId: 'workspace',
       groupId: 'group',
@@ -299,7 +319,12 @@ describe('invalid offer policy consent boundaries', () => {
       }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(f.upsert).toHaveBeenCalledOnce();
   });
@@ -311,7 +336,12 @@ describe('invalid offer policy consent boundaries', () => {
     });
     f.seatOne.mockResolvedValue(null);
     await expect(
-      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+      recordAiTrainingUsageConsent({
+        serviceSlug: 'service',
+        userId: 'user',
+        enrollmentId,
+        textDigest: aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT),
+      }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(f.seatOne).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -319,5 +349,69 @@ describe('invalid offer policy consent boundaries', () => {
       }),
     );
     expect(f.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale displayed text and preserves old receipts when the same version has changed', async () => {
+    const textDigest = aiTrainingConsentTextDigest(AI_TRAINING_AI_CONSENT_TEXT);
+    const scope = { serviceSlug: 'service', userId: 'user', enrollmentId };
+    const settings = { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' };
+    f.membership.mockResolvedValue({ id: 'membership', serviceRole: 'PARTICIPANT' });
+    f.program.mockResolvedValue({ settings });
+    f.seatOne.mockResolvedValue({ id: 'seat' });
+    await expect(
+      recordAiTrainingUsageConsent({ ...scope, textDigest: 'old' }),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(f.upsert).not.toHaveBeenCalled();
+    f.upsert.mockResolvedValueOnce({ textDigest: 'old' });
+    f.upsert.mockImplementationOnce(
+      ({ create }: { create: { consentVersion: string; textDigest: string; consentedAt: Date } }) =>
+        create,
+    );
+    const receipt = await recordAiTrainingUsageConsent({ ...scope, textDigest });
+    expect(aiTrainingConsentVersions(aiTrainingConsentPolicy('AI_SKILL_V1'))).toContain(
+      receipt.consentVersion,
+    );
+    expect(receipt).toMatchObject({
+      consentVersion: expect.stringMatching(/^TEXT_[a-f0-9]{64}$/),
+      textDigest,
+    });
+    expect(f.upsert).toHaveBeenCalledTimes(2);
+    expect(f.upsert).toHaveBeenNthCalledWith(1, expect.objectContaining({ update: {} }));
+    expect(f.upsert).toHaveBeenNthCalledWith(2, expect.objectContaining({ update: {} }));
+    f.programMany.mockResolvedValue([
+      { id: 'program', displayName: 'program', status: 'ACTIVE', settings },
+    ]);
+    f.enrollmentMany.mockResolvedValue([
+      {
+        id: enrollmentId,
+        serviceProgramId: 'program',
+        startsAt: new Date('2026-01-01'),
+        endsAt: null,
+      },
+    ]);
+    f.seatMany.mockResolvedValue([
+      { serviceProgramId: 'program', programEnrollmentId: enrollmentId },
+    ]);
+    f.consentMany.mockResolvedValue([{ ...receipt, programEnrollmentId: enrollmentId }]);
+    await expect(
+      readAiTrainingParticipation(scope.serviceSlug, scope.userId),
+    ).resolves.toMatchObject({ state: 'READY' });
+    f.consent.mockResolvedValue({ id: 'consent' });
+    await requireAiTrainingUsageConsent({
+      workspaceId: 'workspace',
+      groupId: 'group',
+      enrollmentId,
+      userId: 'user',
+    });
+    expect(f.consent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          consentVersion: { in: [AI_TRAINING_AI_CONSENT_VERSION, receipt.consentVersion] },
+          textDigest,
+        }),
+      }),
+    );
   });
 });
