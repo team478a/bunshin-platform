@@ -309,6 +309,7 @@ export function PersonalLearningRequestCard({
 
   return (
     <section className={design.panels}>
+      {(!practiceEndpoint || (simpleStart && !practice.current)) && <span id="practice-record" />}
       {practiceEndpoint && (!simpleStart || practice.current) && (
         <div className={design.panel} id="practice-record">
           {!practice.current && (
