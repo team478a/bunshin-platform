@@ -18,6 +18,7 @@ import {
 import { AesGcmLineSecretCrypto, currentLineEnvironment } from './secure-configuration';
 import { GroupParticipationService } from '@bunshin/application';
 import { groupInvitationTokenHash } from '../http/group-invitations';
+import { readWebhookBody } from '../http/webhook-body';
 import { aiTrainingConsentPolicy } from '../services/ai-training-consent-policy';
 import {
   parsePersonalLearningNudgeLineAction,
@@ -58,7 +59,7 @@ const webhookBody = z
   .passthrough();
 
 export function verifyLineWebhookSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   signature: string,
   secret: string,
 ): boolean {
@@ -69,7 +70,9 @@ export function verifyLineWebhookSignature(
   } catch {
     return false;
   }
-  const expected = createHmac('sha256', secret).update(rawBody, 'utf8').digest();
+  const expected = createHmac('sha256', secret)
+    .update(typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody)
+    .digest();
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
 
@@ -137,9 +140,8 @@ export async function handleLineWebhook(
   } = {},
 ): Promise<Response> {
   const environment = dependencies.environment ?? currentLineEnvironment();
-  const rawBody = await request.text();
-  if (Buffer.byteLength(rawBody, 'utf8') > 1_000_000)
-    return Response.json({ error: 'payload too large' }, { status: 413 });
+  const rawBody = await readWebhookBody(request);
+  if (rawBody === null) return Response.json({ error: 'payload too large' }, { status: 413 });
   const secret = await (dependencies.secrets ?? new PrismaActiveLineWebhookSecret()).get(
     environment,
   );
@@ -147,7 +149,8 @@ export async function handleLineWebhook(
   if (!secret || !verifyLineWebhookSignature(rawBody, signature, secret))
     return Response.json({ error: 'invalid signature' }, { status: 401 });
 
-  const events = parseLineWebhookEvents(rawBody);
+  const body = new TextDecoder().decode(rawBody);
+  const events = parseLineWebhookEvents(body);
   if (!events) return Response.json({ accepted: true });
   const processor =
     dependencies.processor ??
@@ -684,18 +687,18 @@ export async function handleGroupLineWebhook(
   if (!z.string().uuid().safeParse(routingKey).success)
     return Response.json({ error: 'not found' }, { status: 404 });
   const environment = dependencies.environment ?? currentLineEnvironment();
-  const rawBody = await request.text();
-  if (Buffer.byteLength(rawBody, 'utf8') > 1_000_000)
-    return Response.json({ error: 'payload too large' }, { status: 413 });
+  const rawBody = await readWebhookBody(request);
+  if (rawBody === null) return Response.json({ error: 'payload too large' }, { status: 413 });
   const scoped = await (
     dependencies.configurations ?? new PrismaActiveGroupLineWebhookConfiguration()
   ).get(routingKey, environment);
   const signature = request.headers.get('x-line-signature') ?? '';
   if (!scoped || !verifyLineWebhookSignature(rawBody, signature, scoped.secret))
     return Response.json({ error: 'invalid signature' }, { status: 401 });
-  const events = parseLineWebhookEvents(rawBody);
+  const body = new TextDecoder().decode(rawBody);
+  const events = parseLineWebhookEvents(body);
   if (!events) return Response.json({ accepted: true });
-  const parsedBody = webhookBody.safeParse(JSON.parse(rawBody));
+  const parsedBody = webhookBody.safeParse(JSON.parse(body));
   const replyTokens = parsedBody.success
     ? new Map(parsedBody.data.events.map((event) => [event.webhookEventId, event.replyToken]))
     : new Map<string, string | undefined>();

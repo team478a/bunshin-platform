@@ -100,10 +100,12 @@ async function context(id: string) {
   if (!identity) return { kind: 'login' as const, returnTo: oauthConsentPath(id)! };
   const { data, error } = await sdk.auth.oauth.getAuthorizationDetails(id);
   if (error || !data) rejectAuthorization('EXTERNAL_OAUTH_AUTHORIZATION_DETAILS_UNAVAILABLE');
-  if ('redirect_url' in data)
-    return { kind: 'redirect' as const, url: redirectTo(data.redirect_url, clients, environment) };
+  const existingRedirect = 'redirect_url' in data ? data.redirect_url : undefined;
   const parsed = detailsSchema.safeParse(data);
-  if (!parsed.success) rejectAuthorization('EXTERNAL_OAUTH_AUTHORIZATION_DETAILS_INVALID');
+  if (!parsed.success) {
+    if (existingRedirect !== undefined) return { kind: 'reconnect' as const };
+    rejectAuthorization('EXTERNAL_OAUTH_AUTHORIZATION_DETAILS_INVALID');
+  }
   const details = parsed.data;
   const client = await resolveExternalReadOAuthClient(
     details.client.id,
@@ -122,6 +124,8 @@ async function context(id: string) {
     rejectAuthorization('EXTERNAL_OAUTH_AUTHORIZATION_REDIRECT_REJECTED');
   const uri = callback(details.redirect_uri, environment);
   if (!uri) rejectAuthorization('EXTERNAL_OAUTH_AUTHORIZATION_CALLBACK_INVALID');
+  if (existingRedirect !== undefined)
+    return { kind: 'redirect' as const, url: redirectTo(existingRedirect, [client], environment) };
   return {
     kind: 'consent' as const,
     sdk,

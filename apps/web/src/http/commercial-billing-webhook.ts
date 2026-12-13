@@ -1,4 +1,5 @@
 import 'server-only';
+import { readWebhookBody } from './webhook-body';
 import { requestIdFromHeader } from '@bunshin/observability';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { createHash } from 'node:crypto';
@@ -17,9 +18,8 @@ export async function commercialBillingWebhookResponse(request: Request) {
   try {
     const signature = request.headers.get('stripe-signature');
     if (!signature) throw new ApplicationError('FORBIDDEN', 'Stripe signature required');
-    const rawBody = await request.text();
-    if (rawBody.length > 1_000_000)
-      throw new ApplicationError('VALIDATION_ERROR', 'payload too large');
+    const rawBody = await readWebhookBody(request);
+    if (rawBody === null) throw new ApplicationError('VALIDATION_ERROR', 'payload too large');
     if (
       !verifyStripeWebhookSignature({
         rawBody,
@@ -29,7 +29,7 @@ export async function commercialBillingWebhookResponse(request: Request) {
     ) {
       throw new ApplicationError('FORBIDDEN', 'invalid Stripe signature');
     }
-    const event = JSON.parse(rawBody) as StripeCommercialBillingEvent;
+    const event = JSON.parse(new TextDecoder().decode(rawBody)) as StripeCommercialBillingEvent;
     const db = await import('@bunshin/database');
     const payloadDigest = createHash('sha256').update(rawBody).digest('hex');
     await processCommercialBillingStripeEvent(db.prisma, event, payloadDigest);
