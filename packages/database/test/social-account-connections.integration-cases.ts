@@ -112,6 +112,9 @@ export function registerSocialAccountConnectionIntegrationCases(client: PrismaCl
             bunshinId: bunshin.id,
             capabilityType: 'SOCIAL',
             status: 'ACTIVE',
+            // The fixture represents an already-active capability. PostgreSQL's
+            // microsecond default can be later than the same JS millisecond.
+            activatedAt: new Date(Date.now() - 60_000),
             assignedByUserId: user.id,
           },
         });
