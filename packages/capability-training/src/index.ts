@@ -308,5 +308,6 @@ export type { PersonalLearningTopicStatus } from './personal-learning-topics';
 export {
   browserLearningDevice,
   browserLearningTarget,
+  learningOperationMaterialDecision,
   classifyLearningIntent,
 } from './browser-learning-material';

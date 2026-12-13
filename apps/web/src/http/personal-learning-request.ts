@@ -1,4 +1,4 @@
-import { browserLearningDevice } from '@bunshin/capability-training';
+import { learningOperationMaterialDecision } from '@bunshin/capability-training';
 import {
   browserLearningPilotAvailable,
   enqueueBrowserLearningMaterial,
@@ -99,17 +99,19 @@ export async function personalLearningRequestResponse(
             ...input,
             ...body.parse(await boundedLearningJson(request)),
           });
-    if (
-      request.method === 'POST' &&
-      saved &&
-      browserLearningDevice(saved) &&
-      browserLearningPilotAvailable()
-    ) {
+    if (request.method === 'POST' && saved) {
       try {
-        await enqueueBrowserLearningMaterial(input);
+        const decision = learningOperationMaterialDecision(saved);
+        logger.info('learning operation material decision', {
+          requestId,
+          kind: decision.kind,
+          reason: decision.reason,
+        });
+        if (decision.kind === 'fixture' && browserLearningPilotAvailable())
+          await enqueueBrowserLearningMaterial(input);
       } catch (error) {
         const failure = toApiError(error, requestId);
-        logger.error('browser learning material enqueue failed', {
+        logger.error('browser learning material preparation failed', {
           requestId,
           code: failure.body.error.code,
         });

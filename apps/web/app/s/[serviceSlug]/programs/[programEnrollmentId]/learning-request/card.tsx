@@ -2,7 +2,10 @@
 
 import design from '../../../../../../src/components/manaberu-learner.module.css';
 import { useRef, useState } from 'react';
-import { browserLearningDevice } from '@bunshin/capability-training';
+import {
+  browserLearningDevice,
+  learningOperationMaterialDecision,
+} from '@bunshin/capability-training';
 import { LearningCandidateCard } from './candidate-card';
 import { LearningPracticeCard } from './practice-card';
 import { LearningConversationCard } from './conversation-card';
@@ -225,6 +228,7 @@ export function PersonalLearningRequestCard({
   }
 
   const selectedCandidate = matchesSaved && candidate?.requestId === saved?.id ? candidate : null;
+  const operationMaterial = saved && matchesSaved ? learningOperationMaterialDecision(saved) : null;
   const requestPanel = (
     <div className={`${design.panel} ${design.requestPanel}`} id="learning-request-record">
       <h1>
@@ -263,11 +267,6 @@ export function PersonalLearningRequestCard({
           void save();
         }}
       >
-        {browserMaterialHref && (!saved || !browserLearningDevice(saved)) && (
-          <p>
-            フォームの操作教材を試すなら「検証用の研修申請フォームに入力して、プレビューを確認したい」と書き、使う端末を選んでください。
-          </p>
-        )}
         <label>
           実現したいこと
           <textarea
@@ -357,8 +356,17 @@ export function PersonalLearningRequestCard({
       {browserMaterialHref && saved && matchesSaved && browserLearningDevice(saved) && (
         <section className="service-entry__card" aria-label="操作教材">
           <h2>画像付き操作教材</h2>
-          <a className="button button--secondary" href={browserMaterialHref}>
+          <a className="button button--secondary" href={topicUrl(browserMaterialHref)}>
             画像付き操作教材を確認する
+          </a>
+        </section>
+      )}
+      {browserMaterialHref && operationMaterial?.kind === 'official-reference' && (
+        <section className="service-entry__card" aria-label="公式の操作案内">
+          <h2>ChatGPTの使い方を確認する</h2>
+          <p>操作画面は確認できていないため、OpenAIの公式案内をご覧ください（英語）。</p>
+          <a className="button button--secondary" href={operationMaterial.url}>
+            公式案内を開く
           </a>
         </section>
       )}

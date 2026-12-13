@@ -92,6 +92,45 @@ test('free wish on smartphone: no inferred environment, preserve wish, save resu
     },
   });
 });
+
+test('a newly created topic keeps its identity when opening the operation material', async ({
+  app,
+  screen,
+  browser,
+}) => {
+  const topicId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let savedUrl = '';
+  await browser.route('**/api/**', async (route) => {
+    if (route.request.url.includes('/topics')) {
+      await route.fulfill({ json: { data: { outcome: 'CREATED', topic: { id: topicId } } } });
+      return;
+    }
+    savedUrl = route.request.url;
+    const payload = parseRequest(route.request.postData);
+    await route.fulfill({
+      json: {
+        data: {
+          ...payload.content,
+          id: 'synthetic',
+          revision: 1,
+          createdAt: '2026-12-13T00:00:00Z',
+        },
+      },
+    });
+  });
+  await app.open('/?learning-request&first-topic');
+  await screen.getByLabel('実現したいこと').fill('練習用メモをプレビューしたい');
+  await screen.getByLabel('使う端末（任意）').selectOption({ value: 'SMARTPHONE' });
+  await screen.getByRole('button', '希望を保存').tap();
+  await expect(screen.getByRole('status')).toContainText('希望を保存しました');
+  expect(new URL(savedUrl).searchParams.get('topicId')).toBe(topicId);
+  await expect(screen.getByRole('link', '画像付き操作教材を確認する')).toHaveAttribute(
+    'href',
+    `/material?topicId=${topicId}`,
+  );
+  await screen.getByRole('link', '画像付き操作教材を確認する').scrollIntoView();
+  await app.screenshot('learning-material-topic-mobile');
+});
 test('resume saved free wish: environment and position restored, no generation on revisit', async ({
   app,
   screen,

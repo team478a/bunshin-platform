@@ -122,6 +122,7 @@ describe('illustrated lessons in the personal learning page', () => {
     expect(html).toContain('タップして');
     expect(html).toContain('教材と画面が違う');
     expect(html).toContain('前の教材を表示しています');
+    expect(html).toContain('現在の画面と一致しない可能性があります');
     expect(html).toContain('variant=after');
     expect(html).toContain(topicId);
     for (const format of ['guide', 'quick', 'compare', 'practice']) {
