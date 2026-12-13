@@ -12,6 +12,10 @@ import {
   personalLearningOfferPolicy,
 } from '@bunshin/capability-training';
 import { aiTrainingConsentPolicy } from '../services/ai-training-consent-policy';
+import {
+  aiTrainingConsentTextDigest,
+  aiTrainingConsentVersions,
+} from '../services/ai-training-consent-identity';
 
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
 const actionSchema = z.discriminatedUnion('action', [
@@ -94,7 +98,8 @@ export async function personalLearningNudgePreferenceResponse(
         programEnrollmentId: actor.scope.programEnrollmentId,
         groupMembershipId: actor.scope.groupMembershipId,
         userId: actor.scope.userId,
-        consentVersion: consentPolicy.version,
+        consentVersion: { in: aiTrainingConsentVersions(consentPolicy) },
+        textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
       },
       select: { consentedAt: true },
     });

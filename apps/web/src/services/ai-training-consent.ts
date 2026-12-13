@@ -1,5 +1,4 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
 import {
   AI_TRAINING_V1_MODULE_KEY,
   isPersonalLearningPilotProgram,
@@ -14,14 +13,13 @@ import {
   aiTrainingConsentPolicy,
 } from './ai-training-consent-policy';
 import { resolveMemberServiceContext } from './public-service';
+import { aiTrainingConsentTextDigest, consentTextVersion } from './ai-training-consent-identity';
+export { aiTrainingConsentTextDigest } from './ai-training-consent-identity';
 
 export {
   AI_TRAINING_AI_CONSENT_TEXT,
   AI_TRAINING_AI_CONSENT_VERSION,
 } from './ai-training-consent-policy';
-
-export const aiTrainingConsentTextDigest = (text: string) =>
-  createHash('sha256').update(text).digest('hex');
 
 // Keep the existing AI_SKILL_V1 identity explicit while participation matching below resolves
 // the applicable identity from each Program's offer policy.
@@ -114,6 +112,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
             workspaceId: service.workspaceId,
             groupId: service.serviceId,
             userId,
+            groupMembershipId: membership.id,
             programEnrollmentId: { in: enrollmentIds },
           },
           select: {
@@ -141,7 +140,8 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const consent = consents.find(
       ({ programEnrollmentId, consentVersion, textDigest }) =>
         programEnrollmentId === enrollment.id &&
-        consentVersion === consentIdentity.consentVersion &&
+        (consentVersion === consentIdentity.consentVersion ||
+          consentVersion === consentTextVersion(consentIdentity)) &&
         textDigest === consentIdentity.textDigest,
     );
     const state = resolveAiTrainingParticipationState({
@@ -157,6 +157,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
       isDynamicLearning: personalLearningMode(program.settings) === 'DYNAMIC_V1',
       state,
       consentedAt: state === 'READY' ? (consent?.consentedAt.toISOString() ?? null) : null,
+      consentTextDigest: state === 'CONSENT_REQUIRED' ? consentIdentity.textDigest : null,
       consentText: state === 'CONSENT_REQUIRED' ? consentPolicy.text : null,
     };
   });
@@ -181,6 +182,7 @@ export async function recordAiTrainingUsageConsent(input: {
   serviceSlug: string;
   userId: string;
   enrollmentId: string;
+  textDigest: string;
 }) {
   const service = await resolveMemberServiceContext(input.serviceSlug, input.userId);
   const db = await import('@bunshin/database');
@@ -223,7 +225,9 @@ export async function recordAiTrainingUsageConsent(input: {
       throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
     const offerPolicy = personalLearningOfferPolicy(program.settings);
     if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
-    const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
+    const identity = aiTrainingConsentIdentity(offerPolicy);
+    if (input.textDigest !== identity.textDigest)
+      throw new ApplicationError('CONFLICT', 'training consent text changed');
     const seat = await tx.personalLearningPilotSeat.findFirst({
       where: {
         workspaceId: service.workspaceId,
@@ -236,28 +240,33 @@ export async function recordAiTrainingUsageConsent(input: {
       select: { id: true },
     });
     if (!seat) throw new ApplicationError('CONFLICT', 'training seat required');
-    return tx.aiTrainingUsageConsent.upsert({
-      where: {
-        workspaceId_groupId_programEnrollmentId_consentVersion: {
+    const save = (consentVersion: string) =>
+      tx.aiTrainingUsageConsent.upsert({
+        where: {
+          workspaceId_groupId_programEnrollmentId_consentVersion: {
+            workspaceId: service.workspaceId,
+            groupId: service.serviceId,
+            programEnrollmentId: enrollment.id,
+            consentVersion,
+          },
+        },
+        create: {
           workspaceId: service.workspaceId,
           groupId: service.serviceId,
           programEnrollmentId: enrollment.id,
-          consentVersion: consentPolicy.version,
+          groupMembershipId: membership.id,
+          userId: input.userId,
+          consentVersion,
+          textDigest: identity.textDigest,
+          consentedAt: now,
         },
-      },
-      create: {
-        workspaceId: service.workspaceId,
-        groupId: service.serviceId,
-        programEnrollmentId: enrollment.id,
-        groupMembershipId: membership.id,
-        userId: input.userId,
-        consentVersion: consentPolicy.version,
-        textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
-        consentedAt: now,
-      },
-      update: {},
-      select: { consentedAt: true, consentVersion: true },
-    });
+        update: {},
+        select: { consentedAt: true, consentVersion: true, textDigest: true },
+      });
+    const receipt = await save(identity.consentVersion);
+    return receipt.textDigest === identity.textDigest
+      ? receipt
+      : save(consentTextVersion(identity));
   });
 }
 
@@ -307,7 +316,7 @@ export async function requireAiTrainingUsageConsent(input: {
     throw new ApplicationError('NOT_FOUND', 'AI training consent required');
   const offerPolicy = personalLearningOfferPolicy(program.settings);
   if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'AI training consent required');
-  const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
+  const identity = aiTrainingConsentIdentity(offerPolicy);
   const seat = await db.prisma.personalLearningPilotSeat.findFirst({
     where: {
       workspaceId: input.workspaceId,
@@ -327,8 +336,8 @@ export async function requireAiTrainingUsageConsent(input: {
       programEnrollmentId: input.enrollmentId,
       groupMembershipId: membership.id,
       userId: input.userId,
-      consentVersion: consentPolicy.version,
-      textDigest: aiTrainingConsentTextDigest(consentPolicy.text),
+      consentVersion: { in: [identity.consentVersion, consentTextVersion(identity)] },
+      textDigest: identity.textDigest,
     },
     select: { id: true },
   });
