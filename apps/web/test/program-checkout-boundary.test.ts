@@ -23,10 +23,12 @@ describe('OEM program checkout boundary', () => {
   });
 
   it('verifies the raw webhook before parsing and cross-checks purchase ownership', () => {
-    expect(http.indexOf('await request.text()')).toBeLessThan(http.indexOf('JSON.parse(rawBody)'));
-    expect(http.indexOf('verifyStripeWebhookSignature')).toBeLessThan(
-      http.indexOf('JSON.parse(rawBody)'),
-    );
+    const read = http.indexOf('await readWebhookBody(request)');
+    const verify = http.indexOf('verifyStripeWebhookSignature({ rawBody');
+    const parse = http.indexOf('JSON.parse(new TextDecoder().decode(rawBody))');
+    expect(read).toBeGreaterThanOrEqual(0);
+    expect(verify).toBeGreaterThan(read);
+    expect(parse).toBeGreaterThan(verify);
     expect(purchase).toContain('workspaceId: configuration.workspaceId');
     expect(purchase).toContain('paymentConfigurationId: configuration.id');
     expect(purchase).toContain('purchase.amountYen !== input.amountTotal');

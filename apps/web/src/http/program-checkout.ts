@@ -1,4 +1,5 @@
 import 'server-only';
+import { readWebhookBody } from './webhook-body';
 import { requestIdFromHeader } from '@bunshin/observability';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { processInstructorReviewStripeEvent } from '../payments/instructor-review-stripe-event';
@@ -109,9 +110,8 @@ export async function stripeProgramWebhookResponse(request: Request, rawConfigur
     const configurationId = uuid.parse(rawConfigurationId);
     const signature = request.headers.get('stripe-signature');
     if (!signature) throw new ApplicationError('FORBIDDEN', 'Stripe signature required');
-    const rawBody = await request.text();
-    if (rawBody.length > 1_000_000)
-      throw new ApplicationError('VALIDATION_ERROR', 'payload too large');
+    const rawBody = await readWebhookBody(request);
+    if (rawBody === null) throw new ApplicationError('VALIDATION_ERROR', 'payload too large');
     const db = await import('@bunshin/database');
     const configuration = await db.prisma.organizationPaymentConfiguration.findFirst({
       where: {
@@ -130,7 +130,7 @@ export async function stripeProgramWebhookResponse(request: Request, rawConfigur
     if (!verifyStripeWebhookSignature({ rawBody, signatureHeader: signature, webhookSecret })) {
       throw new ApplicationError('FORBIDDEN', 'invalid Stripe signature');
     }
-    const event = JSON.parse(rawBody) as StripeProgramEvent;
+    const event = JSON.parse(new TextDecoder().decode(rawBody)) as StripeProgramEvent;
     const payloadDigest = createHash('sha256').update(rawBody).digest('hex');
     const handled =
       (await processInstructorReviewStripeEvent(db.prisma, configuration, event, payloadDigest)) ||

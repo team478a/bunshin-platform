@@ -2,7 +2,7 @@ import 'server-only';
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 export function verifyStripeWebhookSignature(input: {
-  rawBody: string;
+  rawBody: string | Uint8Array;
   signatureHeader: string;
   webhookSecret: string;
   now?: Date;
@@ -22,7 +22,8 @@ export function verifyStripeWebhookSignature(input: {
     return false;
   }
   const expected = createHmac('sha256', input.webhookSecret)
-    .update(`${timestamp}.${input.rawBody}`, 'utf8')
+    .update(`${timestamp}.`, 'utf8')
+    .update(typeof input.rawBody === 'string' ? Buffer.from(input.rawBody, 'utf8') : input.rawBody)
     .digest();
   return signatures.some((signature) => {
     if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
