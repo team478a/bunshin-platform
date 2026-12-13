@@ -3,6 +3,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 import styles from './browser-material.module.css';
 
+export const materialReviewFailedWarning =
+  '再検証で操作を確認できなかったため、前の教材を表示しています。現在の画面と一致しない可能性があります。';
+
 export const deviceLabel = (device: string) =>
   device === 'mobile' ? 'スマートフォンのブラウザ' : 'パソコンのブラウザ';
 export const dateLabel = (date: Date) =>

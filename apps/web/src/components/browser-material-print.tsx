@@ -1,6 +1,10 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { deviceLabel, materialSourceLabel } from './browser-material-view';
+import {
+  deviceLabel,
+  materialReviewFailedWarning,
+  materialSourceLabel,
+} from './browser-material-view';
 import { BrowserMaterialPrintButton } from './browser-material-print-button';
 import styles from './browser-material-print.module.css';
 
@@ -97,7 +101,7 @@ export function BrowserMaterialPrint({
           {deviceLabel(device)} · {materialSourceLabel(material)} · 第{material.revision}版 ·{' '}
           <a href={webMaterialUrl}>Web教材で最新版を確認する</a>（要ログイン）
         </small>
-        {reviewFailed && <p>再検証で操作を確認できなかったため、前の教材を表示しています。</p>}
+        {reviewFailed && <p>{materialReviewFailedWarning}</p>}
       </header>
       {material.preparation && (
         <section className={styles.section}>
