@@ -3,9 +3,30 @@ import {
   browserLearningDevice,
   browserLearningTarget,
   classifyLearningIntent,
+  learningOperationMaterialDecision,
 } from '../src/browser-learning-material';
 
 describe('browser learning materials', () => {
+  it('uses an official reference for ChatGPT basics without claiming an observed operation', () => {
+    const result = learningOperationMaterialDecision({
+      originalText: 'ChatGPTの基本操作を覚えたい',
+      deviceType: 'SMARTPHONE',
+    });
+    expect(result).toEqual({
+      kind: 'official-reference',
+      reason: 'external-operation-unverified',
+      url: 'https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq',
+    });
+    expect(
+      learningOperationMaterialDecision({ originalText: 'Canvaの操作', deviceType: 'PC' }).kind,
+    ).toBe('text');
+    expect(
+      learningOperationMaterialDecision({
+        originalText: '練習用メモをプレビューしたい',
+        deviceType: 'PC',
+      }).kind,
+    ).toBe('fixture');
+  });
   it.each([
     ['生成AIとはどんな仕組み？', 'knowledge'],
     ['最新ツールを比較したい', 'research'],

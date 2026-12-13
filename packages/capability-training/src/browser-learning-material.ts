@@ -44,3 +44,26 @@ export function browserLearningTarget(request: {
 export function browserLearningDevice(request: Parameters<typeof browserLearningTarget>[0]) {
   return browserLearningTarget(request)?.device ?? null;
 }
+
+/** Select only material sources whose operation and provenance are explicitly known. */
+export function learningOperationMaterialDecision(request: {
+  originalText: string;
+  deviceType: string | null;
+  toolDescription?: string | null;
+}) {
+  const target = browserLearningTarget(request);
+  if (target) return { kind: 'fixture' as const, reason: 'matching-fixture' as const, target };
+
+  const text = `${request.originalText} ${request.toolDescription ?? ''}`.normalize('NFKC');
+  if (
+    /chat\s*gpt/i.test(text) &&
+    /基本|初めて|使い方|操作|質問|会話|チャット/i.test(request.originalText)
+  ) {
+    return {
+      kind: 'official-reference' as const,
+      reason: 'external-operation-unverified' as const,
+      url: 'https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq',
+    };
+  }
+  return { kind: 'text' as const, reason: 'no-matching-verified-operation' as const };
+}
