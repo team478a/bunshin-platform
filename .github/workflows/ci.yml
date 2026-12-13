@@ -51,6 +51,12 @@ jobs:
       - run: pnpm test
       - run: pnpm test:external-read-poc
       - run: pnpm exec e2e-web install chromium --with-deps
+      - name: Verify browser worker material capture
+        env:
+          BROWSER_WORKER_LIVE_TESTS: '1'
+        run: |
+          pnpm --filter @bunshin/browser-worker exec playwright install chromium --with-deps
+          pnpm --filter @bunshin/browser-worker exec vitest run test/chromium.test.ts
       - name: Run learning UI tests and production build
         env:
           E2E_TELEMETRY_DISABLED: '1'
