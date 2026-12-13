@@ -137,6 +137,33 @@ describe('Manaberu dynamic learning UI', () => {
     expect(fixed).toContain('前回保存した希望（版 12）：');
   });
 
+  it('offers an official reference without claiming that the external screen was verified', () => {
+    const initial = {
+      id: 'request-chat',
+      revision: 1,
+      createdAt: '2026-12-13T00:00:00.000Z',
+      originalText: 'ChatGPTの基本操作を覚えたい',
+      deviceType: 'SMARTPHONE' as const,
+      toolDescription: null,
+      experienceDescription: null,
+      currentPosition: null,
+    };
+    const render = (browserMaterialHref?: string) =>
+      renderToStaticMarkup(
+        createElement(PersonalLearningRequestCard, {
+          dynamicMode: true,
+          endpoint: '/request',
+          initial,
+          browserMaterialHref,
+        }),
+      );
+    const enabled = render('/material');
+    expect(enabled).toContain('https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq');
+    expect(enabled).toContain('操作画面は確認できていない');
+    expect(enabled).not.toContain('画像付き操作教材を確認する');
+    expect(render()).not.toContain('公式案内を開く');
+  });
+
   it('uses dynamic-mode detection for learner-facing copy and leaves fixed-mode copy intact', () => {
     expect(learningRequestPage).toContain(
       "personalLearningMode(program?.settings) === 'DYNAMIC_V1'",
