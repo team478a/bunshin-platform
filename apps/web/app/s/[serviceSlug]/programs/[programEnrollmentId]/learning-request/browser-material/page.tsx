@@ -231,7 +231,9 @@ export default async function BrowserLearningMaterialPage({
                 </form>
               )}
               {state.reviewStatus === 'DEAD' ? (
-                <p role="status">再検証で操作を確認できなかったため、前の教材を表示しています。</p>
+                <p role="status">
+                  再検証で操作を確認できなかったため、前の教材を表示しています。現在の画面と一致しない可能性があります。
+                </p>
               ) : state.reviewStatus &&
                 ['PENDING', 'LEASED', 'RETRY_SCHEDULED'].includes(state.reviewStatus) ? (
                 <p role="status">教材の画面を再検証しています。</p>
