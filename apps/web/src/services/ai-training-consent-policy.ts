@@ -29,7 +29,7 @@ const AI_SKILL_COPY = {
     SEAT_WAITING: {
       title: '研修参加枠の準備待ちです',
       message:
-        '運営があなたのEnrollmentに内部テスター枠を付与しています。枠が確認されるまでAI処理は行われません。',
+        '利用できる受講枠を確認できませんでした。お申し込み済みの場合は運営へお問い合わせください。',
     },
     CONSENT_REQUIRED: {
       title: '研修参加の確認',
@@ -156,12 +156,12 @@ export type AiTrainingParticipationState =
 export function resolveAiTrainingParticipationState(input: {
   hasProgram: boolean;
   hasEnrollment: boolean;
-  hasInternalSeat: boolean;
+  hasEligibleSeat: boolean;
   hasCurrentConsent: boolean;
 }): AiTrainingParticipationState {
   if (!input.hasProgram) return 'PROGRAM_WAITING';
   if (!input.hasEnrollment) return 'ENROLLMENT_WAITING';
-  if (!input.hasInternalSeat) return 'SEAT_WAITING';
+  if (!input.hasEligibleSeat) return 'SEAT_WAITING';
   if (!input.hasCurrentConsent) return 'CONSENT_REQUIRED';
   return 'READY';
 }

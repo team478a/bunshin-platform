@@ -40,6 +40,11 @@ function aiTrainingConsentIdentity(offerPolicy: Parameters<typeof aiTrainingCons
   };
 }
 
+function eligibleSeatWhere(role: string) {
+  const internal = { kind: 'INTERNAL' as const, cohort: 'INTERNAL' as const };
+  return role === 'PARTICIPANT' ? { OR: [internal, { kind: 'EXTERNAL' as const }] } : internal;
+}
+
 export async function readAiTrainingParticipation(serviceSlug: string, userId: string) {
   const service = await resolveMemberServiceContext(serviceSlug, userId);
   const db = await import('@bunshin/database');
@@ -51,7 +56,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
       status: 'ACTIVE',
       serviceRole: { in: ['PARTICIPANT', 'SERVICE_OWNER'] },
     },
-    select: { id: true },
+    select: { id: true, serviceRole: true },
   });
   if (!membership) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
 
@@ -99,8 +104,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
             groupId: service.serviceId,
             serviceProgramId: { in: activePilotPrograms.map(({ id }) => id) },
             programEnrollmentId: { in: enrollmentIds },
-            kind: 'INTERNAL',
-            cohort: 'INTERNAL',
+            ...eligibleSeatWhere(membership.serviceRole),
             revokedAt: null,
           },
           select: { serviceProgramId: true, programEnrollmentId: true },
@@ -131,7 +135,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const offerPolicy = personalLearningOfferPolicy(program.settings)!;
     const consentPolicy = aiTrainingConsentPolicy(offerPolicy);
     const consentIdentity = aiTrainingConsentIdentity(offerPolicy);
-    const hasInternalSeat = seats.some(
+    const hasEligibleSeat = seats.some(
       (seat) => seat.serviceProgramId === program.id && seat.programEnrollmentId === enrollment.id,
     );
     const consent = consents.find(
@@ -143,7 +147,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
     const state = resolveAiTrainingParticipationState({
       hasProgram: true,
       hasEnrollment: true,
-      hasInternalSeat,
+      hasEligibleSeat,
       hasCurrentConsent: Boolean(consent),
     });
     return {
@@ -160,7 +164,7 @@ export async function readAiTrainingParticipation(serviceSlug: string, userId: s
   const state = resolveAiTrainingParticipationState({
     hasProgram: activePilotPrograms.length > 0,
     hasEnrollment: availableEnrollments.length > 0,
-    hasInternalSeat: rows.some(({ state: enrollmentState }) =>
+    hasEligibleSeat: rows.some(({ state: enrollmentState }) =>
       ['CONSENT_REQUIRED', 'READY'].includes(enrollmentState),
     ),
     hasCurrentConsent: rows.some(({ state: enrollmentState }) => enrollmentState === 'READY'),
@@ -190,7 +194,7 @@ export async function recordAiTrainingUsageConsent(input: {
         status: 'ACTIVE',
         serviceRole: { in: ['PARTICIPANT', 'SERVICE_OWNER'] },
       },
-      select: { id: true },
+      select: { id: true, serviceRole: true },
     });
     if (!membership) throw new ApplicationError('NOT_FOUND', 'training participation unavailable');
     const enrollment = await tx.programEnrollment.findFirst({
@@ -226,13 +230,12 @@ export async function recordAiTrainingUsageConsent(input: {
         groupId: service.serviceId,
         serviceProgramId: enrollment.serviceProgramId,
         programEnrollmentId: enrollment.id,
-        kind: 'INTERNAL',
-        cohort: 'INTERNAL',
+        ...eligibleSeatWhere(membership.serviceRole),
         revokedAt: null,
       },
       select: { id: true },
     });
-    if (!seat) throw new ApplicationError('CONFLICT', 'internal training seat required');
+    if (!seat) throw new ApplicationError('CONFLICT', 'training seat required');
     return tx.aiTrainingUsageConsent.upsert({
       where: {
         workspaceId_groupId_programEnrollmentId_consentVersion: {
@@ -285,8 +288,9 @@ export async function requireAiTrainingUsageConsent(input: {
         groupId: input.groupId,
         userId: input.userId,
         status: 'ACTIVE',
+        serviceRole: { in: ['PARTICIPANT', 'SERVICE_OWNER'] },
       },
-      select: { id: true },
+      select: { id: true, serviceRole: true },
     }),
     db.prisma.serviceProgram.findFirst({
       where: {
@@ -310,8 +314,7 @@ export async function requireAiTrainingUsageConsent(input: {
       groupId: input.groupId,
       serviceProgramId: enrollment.serviceProgramId,
       programEnrollmentId: input.enrollmentId,
-      kind: 'INTERNAL',
-      cohort: 'INTERNAL',
+      ...eligibleSeatWhere(membership.serviceRole),
       revokedAt: null,
     },
     select: { id: true },

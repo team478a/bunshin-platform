@@ -11,6 +11,7 @@ const f = vi.hoisted(() => ({
   enrollmentMany: vi.fn(),
   enrollment: vi.fn(),
   seatMany: vi.fn(),
+  seatOne: vi.fn(),
   consentMany: vi.fn(),
   consent: vi.fn(),
   upsert: vi.fn(),
@@ -20,7 +21,7 @@ const transactionClient = {
   groupMembership: { findFirst: f.membership },
   programEnrollment: { findFirst: f.enrollment },
   serviceProgram: { findFirst: f.program },
-  personalLearningPilotSeat: { findFirst: vi.fn() },
+  personalLearningPilotSeat: { findFirst: f.seatOne },
   aiTrainingUsageConsent: { upsert: f.upsert },
 };
 
@@ -30,7 +31,7 @@ vi.mock('@bunshin/database', () => ({
     groupMembership: { findFirst: f.membership },
     serviceProgram: { findMany: f.programMany, findFirst: f.program },
     programEnrollment: { findMany: f.enrollmentMany, findFirst: f.enrollment },
-    personalLearningPilotSeat: { findMany: f.seatMany, findFirst: vi.fn() },
+    personalLearningPilotSeat: { findMany: f.seatMany, findFirst: f.seatOne },
     aiTrainingUsageConsent: { findMany: f.consentMany, findFirst: f.consent },
     $transaction: (callback: (tx: typeof transactionClient) => unknown) =>
       callback(transactionClient),
@@ -239,5 +240,84 @@ describe('invalid offer policy consent boundaries', () => {
       }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'AI training consent required' });
     expect(f.consent).not.toHaveBeenCalled();
+  });
+
+  it('lets an external participant see, record, and recheck explicit consent', async () => {
+    const settings = { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' };
+    f.membership.mockResolvedValue({ id: 'membership', serviceRole: 'PARTICIPANT' });
+    f.program.mockResolvedValue({ settings });
+    f.programMany.mockResolvedValue([
+      { id: 'program', displayName: 'program', status: 'ACTIVE', settings },
+    ]);
+    f.enrollmentMany.mockResolvedValue([
+      {
+        id: enrollmentId,
+        serviceProgramId: 'program',
+        startsAt: new Date('2026-01-01'),
+        endsAt: null,
+      },
+    ]);
+    f.seatMany.mockResolvedValue([
+      { serviceProgramId: 'program', programEnrollmentId: enrollmentId },
+    ]);
+    f.consentMany.mockResolvedValue([]);
+    f.seatOne.mockResolvedValue({ id: 'seat' });
+    f.upsert.mockResolvedValue({ consentVersion: AI_TRAINING_AI_CONSENT_VERSION });
+    f.consent.mockResolvedValue({ id: 'consent' });
+
+    await expect(readAiTrainingParticipation('service', 'user')).resolves.toMatchObject({
+      state: 'CONSENT_REQUIRED',
+    });
+    await recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId });
+    await requireAiTrainingUsageConsent({
+      workspaceId: 'workspace',
+      groupId: 'group',
+      enrollmentId,
+      userId: 'user',
+    });
+    for (const call of [
+      f.seatMany.mock.calls[0]?.[0] as unknown,
+      ...f.seatOne.mock.calls.map(([arg]) => arg as unknown),
+    ]) {
+      expect(call).toMatchObject({
+        where: {
+          workspaceId: 'workspace',
+          groupId: 'group',
+          revokedAt: null,
+          OR: [{ kind: 'INTERNAL', cohort: 'INTERNAL' }, { kind: 'EXTERNAL' }],
+        },
+      });
+    }
+    expect(f.upsert).toHaveBeenCalledOnce();
+    f.seatOne.mockResolvedValue(null);
+    await expect(
+      requireAiTrainingUsageConsent({
+        workspaceId: 'workspace',
+        groupId: 'group',
+        enrollmentId,
+        userId: 'user',
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('keeps owner consent limited to an internal seat and refuses missing seats', async () => {
+    f.membership.mockResolvedValue({ id: 'membership', serviceRole: 'SERVICE_OWNER' });
+    f.program.mockResolvedValue({
+      settings: { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' },
+    });
+    f.seatOne.mockResolvedValue(null);
+    await expect(
+      recordAiTrainingUsageConsent({ serviceSlug: 'service', userId: 'user', enrollmentId }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.seatOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ kind: 'INTERNAL', cohort: 'INTERNAL', revokedAt: null }),
+      }),
+    );
+    expect(f.upsert).not.toHaveBeenCalled();
   });
 });
