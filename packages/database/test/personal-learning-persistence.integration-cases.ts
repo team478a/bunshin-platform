@@ -1453,7 +1453,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       };
       return { ...f, practice, start };
     }
-    it('allows the regular free-intent flow only for a live external Pilot seat', async () => {
+    it('allows the regular free-intent flow for a live external Pilot seat and rejects revocation', async () => {
       const f = await dynamicPracticeFixture(true);
       const request = new PrismaPersonalLearningRequestRepository(client, () => now);
       await expect(request.readRequest(f.actor)).resolves.toMatchObject({
@@ -1474,6 +1474,75 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       });
       await expect(request.readRequest(f.actor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     });
+    it.each(['PARTICIPANT', 'SERVICE_OWNER'] as const)(
+      'allows a %s with their own internal seat to read and save a wish in production mode',
+      async (role) => {
+        const f = await dynamicPracticeFixture(true);
+        const seat = await client.personalLearningPilotSeat.findUniqueOrThrow({
+          where: {
+            serviceProgramId_programEnrollmentId: {
+              serviceProgramId: f.enrollment.serviceProgramId,
+              programEnrollmentId: f.enrollment.id,
+            },
+          },
+        });
+        await client.groupMembership.update({
+          where: { id: f.scope.groupMembershipId },
+          data: { serviceRole: role },
+        });
+        await client.personalLearningPilotSeat.update({
+          where: { id: seat.id },
+          data: { kind: 'INTERNAL', cohort: 'INTERNAL' },
+        });
+        await client.serviceProgram.update({
+          where: { id: f.enrollment.serviceProgramId },
+          data: {
+            settings: {
+              moduleKey: 'AI_TRAINING_V1',
+              trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+              personalLearningPilot: {
+                enabled: true,
+                learningMode: 'DYNAMIC_V1',
+                enrollmentIds: [f.enrollment.id],
+                participantControl: {
+                  version: 'PILOT_PARTICIPANT_CAP_V1',
+                  revision: 1,
+                  externalParticipantCap: 0,
+                  internalParticipantCap: 1,
+                  currentWave: 0,
+                  currentWaveCap: 0,
+                },
+              },
+            },
+          },
+        });
+        const oldEnvironment = process.env['APP_ENV'];
+        try {
+          process.env['APP_ENV'] = 'production';
+          const request = new PrismaPersonalLearningRequestRepository(client, () => now);
+          await expect(request.readRequest(f.actor)).resolves.toMatchObject({ id: f.request.id });
+          await expect(
+            request.saveRequest({
+              ...f.actor,
+              content: { ...requestContent, originalText: '自分に合う学び方を探したい' },
+              expectedRevision: 2,
+              idempotencyKey: randomUUID(),
+            }),
+          ).resolves.toMatchObject({ originalText: '自分に合う学び方を探したい' });
+          await expect(
+            request.readRequest({ ...f.actor, actorUserId: randomUUID() }),
+          ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+          await client.personalLearningPilotSeat.update({
+            where: { id: seat.id },
+            data: { revokedAt: new Date() },
+          });
+          await expect(request.readRequest(f.actor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        } finally {
+          if (oldEnvironment === undefined) delete process.env['APP_ENV'];
+          else process.env['APP_ENV'] = oldEnvironment;
+        }
+      },
+    );
     it('dynamic practice: starts once without a prepared Profile and keeps original material across a new wish', async () => {
       const f = await dynamicPracticeFixture();
       expect(await client.trainingParticipantProfile.count()).toBe(0);
