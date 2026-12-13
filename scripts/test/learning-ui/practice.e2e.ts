@@ -1,7 +1,69 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { practiceFixture } from './practice-fixture';
+import { interactivePracticeFixture, practiceFixture } from './practice-fixture';
 import { lessonCandidate, lessonWish } from './lesson-fixture';
+
+test('interactive practice remains separate from submission and opens guided review after follow-up', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const calls: Record<string, unknown>[] = [];
+  await browser.route('**/api/synthetic/practice', async (route) => {
+    const body = JSON.parse(route.request.postData ?? '{}') as Record<string, unknown>;
+    calls.push(body);
+    await route.fulfill({
+      json: {
+        data: {
+          allowed: true,
+          current: {
+            ...interactivePracticeFixture,
+            submissions: [
+              {
+                answerId: '99999999-9999-4999-8999-999999999999',
+                revision: 1,
+                kind: 'TEXT',
+                content: '営業時間表を確認しました',
+                status: 'READY',
+                review: {
+                  state: 'FOLLOW_UP',
+                  observed: ['営業時間表を確認した'],
+                  notEstablished: ['別の案内でも照合できる'],
+                  feedback: 'もう一例を確認しましょう。',
+                  nextAction: '営業時間表をもう一度確認します。',
+                },
+                createdAt: lessonWish.createdAt,
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+  await app.open('/?practice&resume&interactive');
+  await screen.getByRole('button', '9時').tap();
+  await expect(screen.getByText('営業時間表をもう一度確認します。')).toBeVisible();
+  await screen.getByRole('button', 'もう一度試す').tap();
+  await screen.getByRole('button', '10時').tap();
+  await expect(screen.getByText('この練習の判断は合っています。')).toBeVisible();
+  expect(calls).toHaveLength(0);
+  await expect(screen.getByRole('button', '次の実践を提案してもらう')).toHaveCount(0);
+  await screen.getByLabel('できたこと、または確認してほしい内容').fill('営業時間表を確認しました');
+  await screen.getByRole('button', '提出して今回の基準を確認').tap();
+  await expect(screen.getByRole('heading', '復習：お店の案内を確認する')).toBeVisible();
+  await expect(screen.getByText('営業時間表を見てください。')).toBeVisible();
+  await expect(screen.getByRole('button', '次の実践を提案してもらう')).toHaveCount(0);
+  await expect(screen.getByRole('button', '10時')).toBeEnabled();
+  await screen.getByRole('button', '9時').tap();
+  await expect(screen.getByText('解説を読んで、もう一度試せます。')).toBeVisible();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    action: 'EVIDENCE',
+    assignmentId: interactivePracticeFixture.assignmentId,
+    candidateId: interactivePracticeFixture.candidate.id,
+    content: '営業時間表を確認しました',
+  });
+});
 test('confirmed material starts once and records short self report on smartphone', async ({
   app,
   browser,
