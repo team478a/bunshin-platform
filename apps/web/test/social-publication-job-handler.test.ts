@@ -61,6 +61,7 @@ const claimed = {
     userId: 'user-1',
     bunshinId: 'bunshin-1',
   },
+  grantId: 'grant-1',
   connection: { externalAccountId: '17841400000000000' },
   intent: {
     id: '00000000-0000-4000-8000-000000000001',
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   f.accountIds = '17841400000000000';
   f.claim.mockResolvedValue(claimed);
+  f.begin.mockReset().mockResolvedValue(undefined);
   f.token.mockResolvedValue('private-token');
   f.jpeg.mockResolvedValue('https://storage.example/publish.jpg?signature=opaque');
   f.create.mockResolvedValue({ containerId: '123456789' });
@@ -90,13 +92,38 @@ describe('Instagram social publication Job handler', () => {
       actorUserId: 'user-1',
       attemptCount: 1,
     });
-    expect(f.begin).toHaveBeenCalledWith(claimed.intent.id, '123456789');
+    expect(f.begin).toHaveBeenCalledWith(claimed.intent.id, '123456789', claimed.grantId);
     expect(f.begin.mock.invocationCallOrder[0]).toBeLessThan(
       f.publish.mock.invocationCallOrder[0]!,
     );
     expect(f.complete).toHaveBeenCalledWith(claimed.intent.id, '987654321');
     expect(f.remove).toHaveBeenCalled();
     expect(JSON.stringify(f.complete.mock.calls)).not.toContain('private-token');
+  });
+
+  it('does not publish when the Grant is revoked while the container is being prepared', async () => {
+    let finishContainer: (value: string) => void = () => undefined;
+    let inspected: () => void = () => undefined;
+    const reachedInspection = new Promise<void>((resolve) => {
+      inspected = resolve;
+    });
+    f.inspect.mockImplementationOnce(() => {
+      inspected();
+      return new Promise<string>((resolve) => {
+        finishContainer = resolve;
+      });
+    });
+    const execution = createSocialPublicationJobHandler().execute({
+      workspaceId: 'workspace-1',
+      intentId: claimed.intent.id,
+      actorUserId: 'user-1',
+      attemptCount: 1,
+    });
+    await reachedInspection;
+    f.begin.mockRejectedValueOnce(Object.assign(new Error('Grant revoked'), { code: 'FORBIDDEN' }));
+    finishContainer('FINISHED');
+    await expect(execution).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.publish).not.toHaveBeenCalled();
   });
 
   it('keeps UNKNOWN and resolves the Job without an automatic resend after a lost response', async () => {

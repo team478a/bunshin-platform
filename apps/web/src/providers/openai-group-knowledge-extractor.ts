@@ -1,7 +1,10 @@
 import 'server-only';
 
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { get } from 'node:https';
+import { BlockList, isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { checkServerIdentity } from 'node:tls';
 import { ApplicationError } from '@bunshin/shared';
 
 export type ExtractedKnowledgeChunk = {
@@ -16,20 +19,107 @@ export type ExtractedKnowledgeChunk = {
 
 export const GROUP_KNOWLEDGE_EXTRACTION_PROMPT_VERSION = 'group-knowledge-extraction-v1';
 
-const privateAddress = (address: string) =>
-  /^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|::1$|fc|fd|fe80)/iu.test(address) ||
-  /^172\.(?:1[6-9]|2\d|3[01])\./u.test(address);
+// IANA special-purpose ranges, plus IPv4 multicast. IPv6 is limited to global unicast.
+const blocked = new BlockList();
+for (const [address, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.31.196.0', 24],
+  ['192.52.193.0', 24],
+  ['192.88.99.0', 24],
+  ['192.168.0.0', 16],
+  ['192.175.48.0', 24],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 3],
+] as const)
+  blocked.addSubnet(address, prefix);
+for (const [address, prefix] of [
+  ['2001::', 23],
+  ['2001:db8::', 32],
+  ['2002::', 16],
+  ['2620:4f:8000::', 48],
+  ['3fff::', 20],
+] as const)
+  blocked.addSubnet(address, prefix, 'ipv6');
+const globalUnicast = new BlockList();
+globalUnicast.addSubnet('2000::', 3, 'ipv6');
+
+function publicAddress(address: string): string | null {
+  if (isIP(address) === 4) return blocked.check(address) ? null : address;
+  if (isIP(address) !== 6 || address.includes('%')) return null;
+
+  // WHATWG URL canonicalizes both dotted and hexadecimal IPv4-mapped IPv6.
+  const canonical = new URL(`https://[${address}]`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]+):([0-9a-f]+)$/u.exec(canonical);
+  if (mapped) {
+    const high = Number.parseInt(mapped[1] ?? '', 16);
+    const low = Number.parseInt(mapped[2] ?? '', 16);
+    return publicAddress([high >> 8, high & 255, low >> 8, low & 255].join('.'));
+  }
+  return globalUnicast.check(canonical, 'ipv6') && !blocked.check(canonical, 'ipv6')
+    ? canonical
+    : null;
+}
 
 async function safePublicUrl(raw: string) {
   const url = new URL(raw);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash)
     throw new ApplicationError('VALIDATION_ERROR', '安全なHTTPS URLではありません');
-  const addresses = isIP(url.hostname)
-    ? [{ address: url.hostname }]
-    : await lookup(url.hostname, { all: true });
-  if (addresses.length === 0 || addresses.some((item) => privateAddress(item.address)))
+  const hostname = url.hostname.replace(/^\[|\]$/gu, '');
+  const answers = isIP(hostname) ? [{ address: hostname }] : await lookup(hostname, { all: true });
+  const [address, ...others] = answers.map((item) => publicAddress(item.address));
+  if (!address || others.includes(null))
     throw new ApplicationError('VALIDATION_ERROR', '公開Webページだけを登録できます');
-  return url;
+  return { url, hostname, address };
+}
+
+type WebPageResponse = Pick<Response, 'ok' | 'headers' | 'body'>;
+
+function getPinnedWebPage({
+  url,
+  hostname,
+  address,
+}: Awaited<ReturnType<typeof safePublicUrl>>): Promise<WebPageResponse> {
+  return new Promise((resolve, reject) => {
+    const request = get(
+      {
+        hostname: address,
+        port: url.port || 443,
+        path: url.pathname + url.search,
+        servername: isIP(hostname) ? '' : hostname,
+        checkServerIdentity: (_address, certificate) => checkServerIdentity(hostname, certificate),
+        rejectUnauthorized: true,
+        agent: false,
+        signal: AbortSignal.timeout(20_000),
+        headers: { host: url.host, accept: 'text/html,text/plain', 'accept-encoding': 'identity' },
+      },
+      (response) => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (typeof value === 'string') headers.set(name, value);
+        }
+        resolve({
+          ok: (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300,
+          headers,
+          body: Readable.toWeb(response, {
+            strategy: {
+              highWaterMark: response.readableHighWaterMark,
+              size: (chunk: Uint8Array) => chunk.byteLength,
+            },
+          }) as WebPageResponse['body'],
+        });
+      },
+    );
+    request.on('error', reject);
+  });
 }
 
 const schema = {
@@ -92,7 +182,7 @@ function splitTextByBytes(text: string, maxBytes: number) {
   return parts;
 }
 
-async function readWebPage(response: Response) {
+async function readWebPage(response: WebPageResponse) {
   const declaredLength = Number(response.headers.get('content-length'));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_WEB_RESPONSE_BYTES)
     throw sizeValidationError(
@@ -210,19 +300,19 @@ export class OpenAiGroupKnowledgeExtractor {
   }
 
   async extractUrl(input: { url: string; title: string }) {
-    const url = await safePublicUrl(input.url);
-    const response = await (this.options.fetch ?? fetch)(url, {
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
-      headers: { accept: 'text/html,text/plain' },
-    });
-    if (!response.ok)
-      throw new ApplicationError('AI_PROVIDER_UNAVAILABLE', 'Webページを取得できません');
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!/text\/(?:html|plain)/iu.test(contentType))
-      throw new ApplicationError('VALIDATION_ERROR', '文章のWebページではありません');
-    const html = await readWebPage(response);
+    const target = await safePublicUrl(input.url);
+    const response = await getPinnedWebPage(target);
+    let html: string;
+    try {
+      if (!response.ok)
+        throw new ApplicationError('AI_PROVIDER_UNAVAILABLE', 'Webページを取得できません');
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!/text\/(?:html|plain)/iu.test(contentType))
+        throw new ApplicationError('VALIDATION_ERROR', '文章のWebページではありません');
+      html = await readWebPage(response);
+    } finally {
+      await response.body?.cancel();
+    }
     const text = html
       .replace(/<script[\s\S]*?<\/script>/giu, ' ')
       .replace(/<style[\s\S]*?<\/style>/giu, ' ')
@@ -238,7 +328,7 @@ export class OpenAiGroupKnowledgeExtractor {
     return this.structured([
       {
         type: 'input_text',
-        text: `資料名: ${input.title}\nURL: ${url.toString()}\n本文は${parts.length}個に分けています。`,
+        text: `資料名: ${input.title}\nURL: ${target.url.toString()}\n本文は${parts.length}個に分けています。`,
       },
       ...parts.map((part, index) => ({
         type: 'input_text',
