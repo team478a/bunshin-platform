@@ -46,12 +46,12 @@ describe('Manaberu AI training consent flow', () => {
     expect(invitationAcceptedPath('manaberu-style', true)).toBe('/s/manaberu-style/training');
   });
 
-  it('waits in order for a program, enrollment, INTERNAL seat, then explicit consent', () => {
+  it('waits in order for a program, enrollment, eligible seat, then explicit consent', () => {
     expect(
       resolveAiTrainingParticipationState({
         hasProgram: false,
         hasEnrollment: false,
-        hasInternalSeat: false,
+        hasEligibleSeat: false,
         hasCurrentConsent: false,
       }),
     ).toBe('PROGRAM_WAITING');
@@ -59,7 +59,7 @@ describe('Manaberu AI training consent flow', () => {
       resolveAiTrainingParticipationState({
         hasProgram: true,
         hasEnrollment: false,
-        hasInternalSeat: false,
+        hasEligibleSeat: false,
         hasCurrentConsent: false,
       }),
     ).toBe('ENROLLMENT_WAITING');
@@ -67,7 +67,7 @@ describe('Manaberu AI training consent flow', () => {
       resolveAiTrainingParticipationState({
         hasProgram: true,
         hasEnrollment: true,
-        hasInternalSeat: false,
+        hasEligibleSeat: false,
         hasCurrentConsent: false,
       }),
     ).toBe('SEAT_WAITING');
@@ -75,7 +75,7 @@ describe('Manaberu AI training consent flow', () => {
       resolveAiTrainingParticipationState({
         hasProgram: true,
         hasEnrollment: true,
-        hasInternalSeat: true,
+        hasEligibleSeat: true,
         hasCurrentConsent: false,
       }),
     ).toBe('CONSENT_REQUIRED');
@@ -83,7 +83,7 @@ describe('Manaberu AI training consent flow', () => {
       resolveAiTrainingParticipationState({
         hasProgram: true,
         hasEnrollment: true,
-        hasInternalSeat: true,
+        hasEligibleSeat: true,
         hasCurrentConsent: true,
       }),
     ).toBe('READY');
