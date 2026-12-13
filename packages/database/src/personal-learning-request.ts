@@ -9,14 +9,14 @@ import {
 } from '@bunshin/application';
 import {
   isPersonalLearningPilotProgram,
-  personalLearningFeatureEnabled,
-  personalLearningOfferPolicy,
   TRAINING_EXPORT_MAX_ROWS,
 } from '@bunshin/capability-training';
-import { browserPilotEnvironment } from '@bunshin/capability-browser';
 import type { Prisma } from '@prisma/client';
 import { PrismaPersonalLearningPersistenceRepository } from './personal-learning-persistence';
-import { requirePersonalLearningPilotSeat } from './personal-learning-pilot-seat';
+import {
+  requirePersonalLearningPilotSeat,
+  requireTrainingLearnerRole,
+} from './personal-learning-pilot-seat';
 
 function project(
   row: Prisma.PersonalLearningRequestGetPayload<object>,
@@ -46,29 +46,11 @@ export class PrismaPersonalLearningRequestRepository
     const program =
       enrollment &&
       (await tx.serviceProgram.findUnique({ where: { id: enrollment.serviceProgramId } }));
-    if (member?.serviceRole !== 'PARTICIPANT' || !program)
+    if (!member || !program)
       throw new ApplicationError('NOT_FOUND', 'learning request unavailable');
-    if (isPersonalLearningPilotProgram(program.settings)) {
+    await requireTrainingLearnerRole(tx, s, member.serviceRole);
+    if (isPersonalLearningPilotProgram(program.settings) && member.serviceRole === 'PARTICIPANT')
       await requirePersonalLearningPilotSeat(tx, s, true);
-      const fixturePilot =
-        browserPilotEnvironment(process.env['APP_ENV']) !== null &&
-        personalLearningFeatureEnabled(program.settings, 'browserMaterials') &&
-        personalLearningOfferPolicy(program.settings) === 'AI_SKILL_V1';
-      const learnerSeat = await tx.personalLearningPilotSeat.findFirst({
-        where: {
-          workspaceId: s.workspaceId,
-          groupId: s.groupId,
-          serviceProgramId: program.id,
-          programEnrollmentId: s.programEnrollmentId,
-          ...(fixturePilot
-            ? { OR: [{ kind: 'EXTERNAL' }, { kind: 'INTERNAL', cohort: 'INTERNAL' }] }
-            : { kind: 'EXTERNAL' as const }),
-          revokedAt: null,
-        },
-        select: { id: true },
-      });
-      if (!learnerSeat) throw new ApplicationError('NOT_FOUND', 'learning request unavailable');
-    }
   }
   readRequest(input: PersonalLearningActor) {
     return this.authorized(input, true, async (tx) => {
