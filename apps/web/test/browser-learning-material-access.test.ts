@@ -55,10 +55,12 @@ const image = () =>
       params: Promise.resolve(params),
     },
   );
-const page = (print?: string) =>
+const page = (print?: string, format?: string) =>
   MaterialPage({
     params: Promise.resolve(params),
-    searchParams: Promise.resolve(print ? { topicId, print } : { topicId }),
+    searchParams: Promise.resolve(
+      print ? { topicId, print, ...(format ? { format } : {}) } : { topicId },
+    ),
   });
 
 describe('illustrated lessons in the personal learning page', () => {
@@ -160,6 +162,7 @@ describe('illustrated lessons in the personal learning page', () => {
     expect(mocks.readMaterial).toHaveBeenCalledWith(actor, { print: true });
     expect(mocks.readImage).not.toHaveBeenCalled();
     expect(html).toContain('印刷・PDFとして保存');
+    expect(html).not.toContain('現在の画面と一致しない可能性があります');
     expect(html).toContain(
       'href="https://manaberu.example.test' +
         learningMaterialPath(params.serviceSlug, params.programEnrollmentId, topicId) +
@@ -177,6 +180,31 @@ describe('illustrated lessons in the personal learning page', () => {
     await expect(page('1')).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
     expect(mocks.readMaterial).not.toHaveBeenCalled();
   });
+
+  it.each(['guide', 'quick', 'compare', 'practice'])(
+    'retains the failed recheck warning in the %s printable manual',
+    async (format) => {
+      mocks.readMaterial.mockResolvedValue({
+        device: 'mobile',
+        reviewStatus: 'DEAD',
+        printImages: [{ ordinal: 1, before: true, after: true, detail: false }],
+        material: {
+          id: material,
+          revision: 2,
+          title: '操作教材',
+          goal: '画面を確認する',
+          preparation: '',
+          practice: '試す',
+          checkpoint: '確認する',
+          verifiedAt: new Date('2026-11-24T10:00:00Z'),
+          steps: [{ ordinal: 1, instruction: '画面を開く' }],
+        },
+      });
+      const html = renderToStaticMarkup(await page('1', format));
+      expect(html).toContain('現在の画面と一致しない可能性があります');
+      expect(html).toContain('Web教材で最新版を確認する');
+    },
+  );
 
   it('shows preparation status while the browser job is queued', async () => {
     mocks.readMaterial.mockResolvedValue({

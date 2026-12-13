@@ -3,7 +3,10 @@ import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { getServerEnvironment } from '@bunshin/config';
 import { ApplicationError } from '@bunshin/shared';
-import { BrowserMaterialView } from '../../../../../../../src/components/browser-material-view';
+import {
+  BrowserMaterialView,
+  materialReviewFailedWarning,
+} from '../../../../../../../src/components/browser-material-view';
 import {
   BrowserMaterialManualLinks,
   BrowserMaterialPrint,
@@ -231,9 +234,7 @@ export default async function BrowserLearningMaterialPage({
                 </form>
               )}
               {state.reviewStatus === 'DEAD' ? (
-                <p role="status">
-                  再検証で操作を確認できなかったため、前の教材を表示しています。現在の画面と一致しない可能性があります。
-                </p>
+                <p role="status">{materialReviewFailedWarning}</p>
               ) : state.reviewStatus &&
                 ['PENDING', 'LEASED', 'RETRY_SCHEDULED'].includes(state.reviewStatus) ? (
                 <p role="status">教材の画面を再検証しています。</p>
