@@ -177,6 +177,12 @@ createRoot(document.getElementById('root')!).render(
   ) : new URLSearchParams(window.location.search).has('learning-request') ? (
     <PersonalLearningRequestCard
       endpoint="/api/services/synthetic/learning-request"
+      {...(new URLSearchParams(window.location.search).has('first-topic')
+        ? { firstTopicEndpoint: '/api/synthetic/topics' }
+        : {})}
+      browserMaterialHref={
+        new URLSearchParams(window.location.search).has('first-topic') ? '/material' : undefined
+      }
       initial={
         new URLSearchParams(window.location.search).has('resume')
           ? {

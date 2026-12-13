@@ -356,7 +356,7 @@ export function PersonalLearningRequestCard({
       {browserMaterialHref && saved && matchesSaved && browserLearningDevice(saved) && (
         <section className="service-entry__card" aria-label="操作教材">
           <h2>画像付き操作教材</h2>
-          <a className="button button--secondary" href={browserMaterialHref}>
+          <a className="button button--secondary" href={topicUrl(browserMaterialHref)}>
             画像付き操作教材を確認する
           </a>
         </section>
