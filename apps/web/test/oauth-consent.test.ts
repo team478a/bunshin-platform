@@ -152,21 +152,37 @@ describe('official OAuth consent service', () => {
         });
     },
   );
-  it('resumes a previously approved request without another approval', async () => {
-    m.details.mockResolvedValue({
-      data: {
-        redirect_url: 'https://client.example.invalid/callback?code=synthetic&state=preserved',
-      },
-      error: null,
-    });
-    expect(await loadOAuthConsent(id)).toEqual({
-      kind: 'redirect',
-      url: 'https://client.example.invalid/callback?code=synthetic&state=preserved',
-    });
+  it('resumes a previously approved request when the server supplies matching details', async () => {
+    const url = 'https://client.example.invalid/callback?code=synthetic&state=preserved';
+    m.details.mockResolvedValue({ data: { ...details(), redirect_url: url }, error: null });
+    expect(await loadOAuthConsent(id)).toEqual({ kind: 'redirect', url });
     expect(m.approve).not.toHaveBeenCalled();
-    await expect(decideOAuthConsent(id, 'deny')).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(m.deny).not.toHaveBeenCalled();
   });
+
+  it('requires reconnection when the previous approval provides only a callback', async () => {
+    const url = 'https://client.example.invalid/callback?code=synthetic&state=preserved';
+    m.details.mockResolvedValue({ data: { redirect_url: url }, error: null });
+    expect(await loadOAuthConsent(id)).toEqual({ kind: 'reconnect' });
+    expect(m.approve).not.toHaveBeenCalled();
+  });
+
+  it.each(['client', 'scope', 'user', 'authorization'])(
+    'rejects previous approval with mismatched %s even for the same callback',
+    async (change) => {
+      const data = details();
+      if (change === 'client') data.client.id = 'outside-catalog';
+      if (change === 'scope') data.scope = 'openid posts:write';
+      if (change === 'user') data.user.id = 'other-user';
+      if (change === 'authorization') data.authorization_id = 'other-authorization';
+      m.details.mockResolvedValue({
+        data: { ...data, redirect_url: `${data.redirect_uri}?code=synthetic` },
+        error: null,
+      });
+      await expect(loadOAuthConsent(id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(m.approve).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     'https://evil.example.invalid/callback?code=synthetic',
     'https://client.example.invalid/other?code=synthetic',
