@@ -1522,6 +1522,81 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.trainingMissionAnswer.count()).toBe(0);
       expect(await client.learningDefinitionApproval.count()).toBe(0);
     });
+    it('dynamic pilot permits practice and assessment without a duplicate legacy policy', async () => {
+      const f = await dynamicPracticeFixture(true, true);
+      const settings = {
+        moduleKey: 'AI_TRAINING_V1',
+        trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+        personalLearningPilot: {
+          enabled: true,
+          learningMode: 'DYNAMIC_V1',
+          enrollmentIds: [f.enrollment.id],
+          participantControl: {
+            version: 'PILOT_PARTICIPANT_CAP_V1',
+            revision: 1,
+            externalParticipantCap: 5,
+            internalParticipantCap: 0,
+            currentWave: 1,
+            currentWaveCap: 5,
+          },
+        },
+      };
+      await client.serviceProgram.update({
+        where: { id: f.enrollment.serviceProgramId },
+        data: { settings },
+      });
+      const current = await f.practice.startPractice(f.start);
+      const answers = new PrismaTrainingAnswerRepository(client, () => now);
+      const submitted = await answers.submit({
+        workspaceId: f.scope.workspaceId,
+        groupId: f.scope.groupId,
+        actorUserId: f.actor.actorUserId,
+        programEnrollmentId: f.enrollment.id,
+        missionAssignmentId: current.assignmentId,
+        answer: '見出しを一か所直しました。',
+        practiceEvidence: {
+          kind: 'TEXT',
+          content: '見出しを一か所直しました。',
+          expectedRevision: 0,
+          candidateId: current.candidate.id,
+          materialVersion: current.candidate.materialVersion,
+        },
+        idempotencyKey: randomUUID(),
+        occurredAt: now,
+      });
+      if (submitted.outcome !== 'SUBMITTED') throw new Error('evidence not saved');
+      const sourceProgram = await client.serviceProgram.findUniqueOrThrow({
+        where: { id: f.enrollment.serviceProgramId },
+      });
+      await client.serviceProgram.create({
+        data: {
+          workspaceId: f.scope.workspaceId,
+          groupId: f.scope.groupId,
+          programTemplateVersionId: sourceProgram.programTemplateVersionId,
+          displayName: 'Synthetic sibling program',
+          description: 'A different active training program',
+          status: 'ACTIVE',
+          settings: { moduleKey: 'AI_TRAINING_V1' },
+          createdByUserId: f.owner.id,
+        },
+      });
+      const gate = new PrismaPersonalLearningAssessmentGate(client, () => now);
+      await expect(
+        gate.authorizeAssessment(f.actor, current.assignmentId, submitted.answer.id),
+      ).resolves.toBeUndefined();
+      await client.serviceProgram.update({
+        where: { id: f.enrollment.serviceProgramId },
+        data: {
+          settings: {
+            ...settings,
+            personalLearningPilot: { ...settings.personalLearningPilot, enabled: false },
+          },
+        },
+      });
+      await expect(
+        gate.authorizeAssessment(f.actor, current.assignmentId, submitted.answer.id),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
       const f = await dynamicPracticeFixture(true, true);
       const current = await f.practice.startPractice(f.start);
