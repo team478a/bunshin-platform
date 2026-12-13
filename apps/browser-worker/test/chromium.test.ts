@@ -247,6 +247,44 @@ describe.skipIf(process.env['BROWSER_WORKER_LIVE_TESTS'] !== '1')('local Chromiu
     40_000,
   );
 
+  it('turns a verified mobile note capture into an illustrated lesson', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'bunshin-note-material-'));
+    try {
+      const plan = fixturePlan('mobile');
+      const run = await runBrowserPlan(plan, fixture, limits, signal);
+      const directory = await saveEvidence(root, 'capture', run, signal, plan);
+      const proof = await readMaterialProof(
+        directory,
+        plan,
+        new Date(run.verifiedAt),
+        signal,
+        true,
+      );
+      if (!proof) throw new Error('Verified capture is missing');
+      const material = await composeFixtureMaterial(plan, proof, signal);
+
+      expect(material.title).toBe('練習用メモをプレビューする');
+      expect(material.steps.map(({ stepId }) => stepId)).toEqual(plan.steps.map(({ id }) => id));
+      expect(material.practice).toContain('プレビュー');
+      expect(material.checkpoint).toContain('タイトル');
+      for (const step of material.steps) {
+        expect((await sharp(step.beforeImage).metadata()).format).toBe('webp');
+        expect((await sharp(step.afterImage).metadata()).format).toBe('webp');
+      }
+      await expect(
+        readMaterialProof(
+          directory,
+          plan,
+          new Date(Date.parse(run.verifiedAt) + 1000),
+          signal,
+          true,
+        ),
+      ).rejects.toMatchObject({ category: 'INVALID_PLAN' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 40_000);
+
   it('discovers visible and enabled steps in order and replays the observed plan', async () => {
     const template = fixturePlan('mobile');
     const offered: string[][] = [];

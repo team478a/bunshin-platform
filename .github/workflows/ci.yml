@@ -51,6 +51,26 @@ jobs:
       - run: pnpm test
       - run: pnpm test:external-read-poc
       - run: pnpm exec e2e-web install chromium --with-deps
+      - name: Verify browser worker material capture
+        env:
+          BROWSER_WORKER_LIVE_TESTS: '1'
+        run: |
+          pnpm --filter @bunshin/browser-worker exec playwright install chromium --with-deps
+          # Ubuntu restricts user namespaces for downloaded Chromium. Allow only this
+          # installed headless shell; Chromium's own sandbox remains enabled.
+          # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+          chromium_path=$(pnpm --silent --filter @bunshin/browser-worker exec node --input-type=module -e "import { chromium } from 'playwright'; console.log(chromium.executablePath())")
+          chromium_dir=$(basename "$(dirname "$(dirname "$chromium_path")")")
+          revision=${chromium_dir#chromium-}
+          shell_dir="$HOME/.cache/ms-playwright/chromium_headless_shell-$revision"
+          shell_path="$shell_dir/chrome-headless-shell-linux64/chrome-headless-shell"
+          test -x "$shell_path"
+          sudo chown -R root:root "$shell_dir"
+          sudo chmod -R go-w "$shell_dir"
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bunshin-playwright "%s" flags=(unconfined) {\n  userns,\n}\n' "$shell_path" | sudo tee /etc/apparmor.d/bunshin-playwright >/dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bunshin-playwright
+          pnpm --filter @bunshin/browser-worker exec node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch({ chromiumSandbox: true }); await browser.close();"
+          pnpm --filter @bunshin/browser-worker exec vitest run test/chromium.test.ts
       - name: Run learning UI tests and production build
         env:
           E2E_TELEMETRY_DISABLED: '1'
