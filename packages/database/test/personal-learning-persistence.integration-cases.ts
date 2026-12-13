@@ -364,6 +364,24 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
               where: { workspaceId: f.scope.workspaceId, jobType: BROWSER_FIXTURE_JOB_TYPE },
             }),
           ).toBe(1);
+          const printable = await materials.readMaterial(f.actor, { print: true });
+          expect(printable?.material?.id).toBe(materialId);
+          expect(printable?.material?.steps.map((step) => step.instruction)).toEqual(
+            state?.material?.steps.map((step) => step.instruction),
+          );
+          const videos = new PrismaBrowserMaterialVideos(client);
+          await videos.enqueueVideo({ kind: 'learner', learner: f.actor }, materialId);
+          const videoJob = await new ClaimJob(
+            new PrismaJobRepository(client, 'browser-fixture'),
+          ).execute('STAGING', randomUUID());
+          if (!videoJob) throw new Error('video job missing');
+          assertUserJob(videoJob);
+          const videoSteps = await videos.renderInput(videoJob);
+          expect(videoSteps.map((step) => step.instruction)).toEqual(
+            state?.material?.steps.map((step) => step.instruction),
+          );
+          expect(videoSteps[2]?.afterImage).toEqual(image);
+          await client.job.delete({ where: { id: videoJob.id } });
         } finally {
           if (previousEnvironment === undefined) delete process.env['APP_ENV'];
           else process.env['APP_ENV'] = previousEnvironment;

@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { createElement } from 'react';
 import type * as BunshinConfig from '@bunshin/config';
 import { ApplicationError } from '@bunshin/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   resolveActor: vi.fn(),
   readMaterial: vi.fn(),
   readImage: vi.fn(),
+  videoState: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@bunshin/config', async (original) => ({
@@ -22,7 +24,7 @@ vi.mock('../src/services/browser-learning-material', async (original) => ({
 vi.mock('@bunshin/database', () => ({
   prisma: {},
   PrismaBrowserMaterialVideos: class {
-    state = () => null;
+    state = mocks.videoState;
     speechAvailability = () => Promise.resolve({ enabled: false, previews: false });
   },
   PrismaBrowserLearningMaterials: class {
@@ -34,6 +36,7 @@ vi.mock('@bunshin/database', () => ({
 import { safeLineAuthReturnPath } from '../src/auth/line-return';
 import { GET } from '../app/s/[serviceSlug]/programs/[programEnrollmentId]/learning-request/browser-material/image/route';
 import MaterialPage from '../app/s/[serviceSlug]/programs/[programEnrollmentId]/learning-request/browser-material/page';
+import { BrowserMaterialVideo } from '../src/components/browser-material-video';
 
 const material = '22222222-2222-4222-8222-222222222222';
 const topicId = '33333333-3333-4333-8333-333333333333';
@@ -69,6 +72,23 @@ describe('illustrated lessons in the personal learning page', () => {
     mocks.resolveActor.mockResolvedValue(actor);
   });
 
+  it.each([null, 1])('warns before %s video controls only when revalidation failed', (version) => {
+    const render = (reviewFailed: boolean) =>
+      renderToStaticMarkup(
+        createElement(BrowserMaterialVideo, {
+          state: { version, status: null },
+          reviewFailed,
+          requestVideo: async () => {},
+          reloadHref: '/material',
+          fileHref: () => '/video',
+        }),
+      );
+    const failed = render(true);
+    expect(failed).toContain('この動画は前の教材に基づいています');
+    expect(failed).toContain('現在の画面と一致しない可能性があります');
+    expect(render(false)).not.toContain('この動画は前の教材に基づいています');
+  });
+
   it('preserves an approved topic return path for sign-in', () => {
     const path =
       '/s/manaberu/programs/' + params.programEnrollmentId + '/learning-request/browser-material';
@@ -102,6 +122,7 @@ describe('illustrated lessons in the personal learning page', () => {
 
   it('renders verified instructions, images, and a device-specific exercise', async () => {
     mocks.readImage.mockResolvedValue(new Uint8Array([1, 2]));
+    mocks.videoState.mockResolvedValue({ version: 1, status: null });
     mocks.readMaterial.mockResolvedValue({
       device: 'mobile',
       canGenerate: true,
@@ -125,6 +146,11 @@ describe('illustrated lessons in the personal learning page', () => {
     expect(html).toContain('教材と画面が違う');
     expect(html).toContain('前の教材を表示しています');
     expect(html).toContain('現在の画面と一致しない可能性があります');
+    const videoSection = html.slice(html.indexOf('aria-label="動画教材"'));
+    expect(videoSection.indexOf('この動画は前の教材に基づいています')).toBeGreaterThan(-1);
+    expect(videoSection.indexOf('この動画は前の教材に基づいています')).toBeLessThan(
+      videoSection.indexOf('<video'),
+    );
     expect(html).toContain('variant=after');
     expect(html).toContain(topicId);
     for (const format of ['guide', 'quick', 'compare', 'practice']) {
