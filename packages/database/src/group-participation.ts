@@ -232,15 +232,6 @@ export class PrismaGroupParticipationRepository implements GroupParticipationRep
       });
       if (existingWorkspaceMembership !== null && existingWorkspaceMembership.status !== 'ACTIVE')
         return null;
-      if (existingWorkspaceMembership === null) {
-        await tx.workspaceMembership.create({
-          data: {
-            workspaceId: input.workspaceId,
-            userId: input.actorUserId,
-            role: 'MEMBER',
-          },
-        });
-      }
       const consumed = await tx.groupInvitation.updateMany({
         where: { id: invitation.id, status: 'ACTIVE', usedCount: invitation.usedCount },
         data: { usedCount: { increment: 1 } },
@@ -251,6 +242,15 @@ export class PrismaGroupParticipationRepository implements GroupParticipationRep
         await tx.groupInvitation.update({
           where: { id: invitation.id },
           data: { status: 'EXHAUSTED' },
+        });
+      }
+      if (existingWorkspaceMembership === null) {
+        await tx.workspaceMembership.create({
+          data: {
+            workspaceId: input.workspaceId,
+            userId: input.actorUserId,
+            role: 'MEMBER',
+          },
         });
       }
       const membership = await tx.groupMembership.upsert({
