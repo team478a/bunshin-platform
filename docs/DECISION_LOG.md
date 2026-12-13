@@ -4829,3 +4829,8 @@
 - 決定: GitHub を開発管理の正本とし、チャットは一時的な作業環境として扱う。開始・終了時の手順は [AGENTS.md](../AGENTS.md#12-github-development-workflow) に置く。
 - 理由: 新規チャットでも仕様と判断の根拠、変更・検証の証拠、未完了事項と再開手順を確認できるようにする。
 - 適用: 個別の進捗と次の作業は Issue、実装・検証は PR、全体の進捗と優先順位は既存ロードマップで管理する。既存の仕様書と Decision Log・ADR を継続して使う。移行の記録は [Issue #1692](https://github.com/team478a/bunshin-platform/issues/1692)。
+
+## 2026-12-01: マナベル公開研修の標準教材
+
+- production の [#1682](https://github.com/team478a/bunshin-platform/pull/1682) で決定・提供済みの仕様を main に反映する。マナベルの公開登録設定が指す固定 AI 研修と Offering に限り、コードで版管理された標準教材を利用する。内部 Pilot 向けの追加承認を重複して要求しない。
+- 別研修、別 Offering、動的研修、別の提供方針には適用せず、既存の承認・受講認可・本人同意を維持する。production と main の他の差分の解消や本番反映を意味しない。
