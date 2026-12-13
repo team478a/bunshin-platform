@@ -8,6 +8,12 @@ import { PrismaBrowserLearningMaterials } from '../src/browser-learning-material
 import { PrismaJobRepository } from '../src/automation-jobs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanupProgramFixtures } from './program-fixture-cleanup';
@@ -237,6 +243,135 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       experienceDescription: null,
       currentPosition: null,
     } as const;
+    it.skipIf(process.env['BROWSER_WORKER_LIVE_TESTS'] !== '1')(
+      'saves and reuses actual browser-worker images for the authorized learner',
+      async () => {
+        const f = await fixture(false);
+        const other = await fixture(false);
+        const programId = f.enrollment.serviceProgramId;
+        await client.programEnrollment.update({
+          where: { id: f.enrollment.id },
+          data: { startsAt: new Date(0), endsAt: null },
+        });
+        await client.serviceProgram.update({
+          where: { id: programId },
+          data: {
+            settings: {
+              trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+              moduleKey: 'AI_TRAINING_V1',
+              personalLearningPilot: {
+                enabled: true,
+                enrollmentIds: [f.enrollment.id],
+                participantControl: {
+                  version: 'PILOT_PARTICIPANT_CAP_V1',
+                  revision: 1,
+                  externalParticipantCap: 5,
+                  internalParticipantCap: 1,
+                  currentWave: 1,
+                  currentWaveCap: 5,
+                },
+                learningMode: 'DYNAMIC_V1',
+                learningFeatures: {
+                  conversation: true,
+                  multiTopic: false,
+                  lineLearning: false,
+                  extendedScope: false,
+                  browserMaterials: true,
+                },
+              },
+            },
+          },
+        });
+        await client.personalLearningPilotSeat.create({
+          data: {
+            workspaceId: f.scope.workspaceId,
+            groupId: f.scope.groupId,
+            serviceProgramId: programId,
+            programEnrollmentId: f.enrollment.id,
+            participantHash: pilotParticipantHash(programId, f.scope.userId),
+            kind: 'INTERNAL',
+            cohort: 'INTERNAL',
+            seatNumber: 1,
+          },
+        });
+        const previousEnvironment = process.env['APP_ENV'];
+        const root = await mkdtemp(join(tmpdir(), 'bunshin-capture-integration-'));
+        const rel = relative(tmpdir(), root);
+        if (!rel.startsWith('bunshin-capture-integration-') || rel.includes('..'))
+          throw new Error('Invalid test cleanup path');
+        try {
+          process.env['APP_ENV'] = 'staging';
+          await new PrismaPersonalLearningRequestRepository(client).saveRequest({
+            ...f.actor,
+            content: {
+              ...requestContent,
+              originalText: '練習用メモをプレビューしたい',
+              deviceType: 'SMARTPHONE',
+            },
+            expectedRevision: 0,
+            idempotencyKey: randomUUID(),
+          });
+          const materials = new PrismaBrowserLearningMaterials(client);
+          await materials.enqueue(f.actor);
+          const workerRoot = fileURLToPath(
+            new URL('../../../apps/browser-worker/', import.meta.url),
+          );
+          const environment = Object.fromEntries(
+            Object.entries(process.env).filter(([key]) =>
+              /^(PATH|SystemRoot|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LANG|LC_ALL)$/i.test(key),
+            ),
+          );
+          await promisify(execFile)(
+            process.execPath,
+            ['node_modules/tsx/dist/cli.mjs', 'src/cli.ts', 'once'],
+            {
+              cwd: workerRoot,
+              timeout: 90000,
+              env: {
+                ...environment,
+                APP_ENV: 'staging',
+                NODE_ENV: 'test',
+                DATABASE_URL: process.env['DATABASE_URL'],
+                DIRECT_URL: process.env['DIRECT_URL'],
+                BROWSER_FIXTURE_DATABASE_URL: process.env['DATABASE_URL'],
+                BROWSER_WORKER_OUTPUT: root,
+              },
+            },
+          );
+          const state = await materials.readMaterial(f.actor);
+          expect(state?.material?.steps).toHaveLength(4);
+          expect(state?.material?.title).toBe('練習用メモをプレビューする');
+          const materialId = state?.material?.id;
+          if (!materialId) throw new Error('Captured material missing');
+          const image = await materials.readImage(f.actor, materialId, 3, 'after');
+          expect(
+            Buffer.from(image ?? [])
+              .subarray(0, 4)
+              .toString('ascii'),
+          ).toBe('RIFF');
+          await expect(
+            materials.readImage(
+              { ...f.actor, actorUserId: other.scope.userId },
+              materialId,
+              3,
+              'after',
+            ),
+          ).rejects.toBeDefined();
+          await materials.enqueue(f.actor);
+          expect((await materials.readMaterial(f.actor))?.material?.id).toBe(materialId);
+          expect(
+            await client.job.count({
+              where: { workspaceId: f.scope.workspaceId, jobType: BROWSER_FIXTURE_JOB_TYPE },
+            }),
+          ).toBe(1);
+        } finally {
+          if (previousEnvironment === undefined) delete process.env['APP_ENV'];
+          else process.env['APP_ENV'] = previousEnvironment;
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+      120_000,
+    );
     it('reuses illustrated practice evidence in staging and rejects jobs from another scope', async () => {
       const f = await fixture(false);
       const other = await fixture(false);
