@@ -1355,6 +1355,107 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.personalLearningRequest.count({ where: f.scope })).toBe(0);
       await expect(f.candidates.readCandidate(f.actor)).rejects.toThrow();
     });
+    it('limits built-in lessons to the configured public Manaberu fixed course', async () => {
+      const f = await fixture(false);
+      const settings = {
+        moduleKey: 'AI_TRAINING_V1',
+        personalLearningPilot: { enabled: true, enrollmentIds: [f.enrollment.id] },
+        trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+      };
+      await client.serviceProgram.update({
+        where: { id: f.enrollment.serviceProgramId },
+        data: { settings },
+      });
+      const pilot = new PrismaPersonalLearningPilotRepository(client, () => now);
+      await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: false });
+      const configuration = await client.serviceConfiguration.create({
+        data: {
+          workspaceId: f.scope.workspaceId,
+          groupId: f.scope.groupId,
+          slug: 'manaberu-style',
+          displayName: 'Synthetic Manaberu',
+          operatorName: 'Synthetic',
+          description: 'Synthetic',
+          visibility: 'PUBLIC',
+          createdByUserId: f.owner.id,
+          updatedByUserId: f.owner.id,
+        },
+      });
+      try {
+        const autoAdmission = {
+          enabled: true,
+          version: 'SERVICE_TRAINING_AUTO_ADMISSION_V1',
+          serviceProgramId: f.enrollment.serviceProgramId,
+          programOfferingId: f.enrollment.programOfferingId,
+        };
+        await client.serviceRegistrationPolicy.create({
+          data: {
+            workspaceId: f.scope.workspaceId,
+            groupId: f.scope.groupId,
+            configurationId: configuration.id,
+            mode: 'PUBLIC',
+            onboardingConfig: { trainingAutoAdmission: autoAdmission },
+          },
+        });
+        await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: true });
+        await expect(pilot.consult(f.confirm)).resolves.toMatchObject({
+          status: 'LEARNER_SELECTED_CANDIDATE',
+        });
+        for (const override of [
+          { enabled: false },
+          { serviceProgramId: randomUUID() },
+          { programOfferingId: randomUUID() },
+        ]) {
+          await client.serviceRegistrationPolicy.update({
+            where: { groupId: f.scope.groupId },
+            data: {
+              onboardingConfig: { trainingAutoAdmission: { ...autoAdmission, ...override } },
+            },
+          });
+          await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: false });
+        }
+        await client.serviceRegistrationPolicy.update({
+          where: { groupId: f.scope.groupId },
+          data: { onboardingConfig: { trainingAutoAdmission: autoAdmission } },
+        });
+        class ApprovalInspector extends PrismaPersonalLearningPersistenceRepository {
+          check() {
+            return client.$transaction((tx) => this.approved(tx, f.actor));
+          }
+        }
+        const inspector = new ApprovalInspector(client, () => now);
+        for (const differentSettings of [
+          { ...settings, learningOfferPolicy: 'SIDE_HUSTLE_V1' },
+          {
+            ...settings,
+            personalLearningPilot: {
+              ...settings.personalLearningPilot,
+              learningMode: 'DYNAMIC_V1',
+            },
+          },
+        ]) {
+          await client.serviceProgram.update({
+            where: { id: f.enrollment.serviceProgramId },
+            data: { settings: differentSettings },
+          });
+          expect(await inspector.check()).toEqual([]);
+        }
+        await client.serviceProgram.update({
+          where: { id: f.enrollment.serviceProgramId },
+          data: { settings },
+        });
+        await client.serviceConfiguration.update({
+          where: { id: configuration.id },
+          data: { slug: 'other-synthetic-test' },
+        });
+        await expect(pilot.readiness(f.actor)).resolves.toMatchObject({ approvalReady: false });
+      } finally {
+        await client.serviceRegistrationPolicy.deleteMany({
+          where: { configurationId: configuration.id },
+        });
+        await client.serviceConfiguration.delete({ where: { id: configuration.id } });
+      }
+    });
     async function dynamicPracticeFixture(withPilotSeat = false, withInteraction = false) {
       const f = await lessonFixture();
       const candidate = await f.candidates.save(
