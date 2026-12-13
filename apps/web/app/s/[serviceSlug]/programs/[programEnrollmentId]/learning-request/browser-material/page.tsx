@@ -197,6 +197,7 @@ export default async function BrowserLearningMaterialPage({
             </section>
             <BrowserMaterialVideo
               state={video}
+              reviewFailed={state.reviewStatus === 'DEAD'}
               requestVideo={requestVideo}
               reloadHref={narratorPath}
               {...(narrator.voice

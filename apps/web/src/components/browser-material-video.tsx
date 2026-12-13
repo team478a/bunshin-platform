@@ -13,11 +13,13 @@ export function BrowserMaterialVideo({
   fileHref,
   reloadHref,
   choice,
+  reviewFailed = false,
 }: {
   state: { version: number | null; status: string | null } | null;
   requestVideo: () => Promise<void>;
   fileHref: (variant: 'mp4' | 'captions' | 'chapters', version: number) => string;
   reloadHref: string;
+  reviewFailed?: boolean;
   choice?: {
     voice: BrowserMaterialAzureVoice;
     href: (voice: BrowserMaterialAzureVoice) => string;
@@ -33,6 +35,11 @@ export function BrowserMaterialVideo({
   return (
     <section aria-label="動画教材">
       <h2>動画教材</h2>
+      {reviewFailed && (
+        <p role="status">
+          再検証で操作を確認できなかったため、この動画は前の教材に基づいています。現在の画面と一致しない可能性があります。
+        </p>
+      )}
       {choice && (
         <>
           <nav aria-label="ナレーションの声">
