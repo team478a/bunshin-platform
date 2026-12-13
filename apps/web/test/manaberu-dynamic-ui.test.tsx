@@ -50,6 +50,32 @@ const candidateCard = readFileSync(
 );
 
 describe('Manaberu dynamic learning UI', () => {
+  it('keeps the material return target available before the first practice starts', () => {
+    for (const practiceEndpoint of [undefined, '/practice']) {
+      const html = renderToStaticMarkup(
+        createElement(PersonalLearningRequestCard, {
+          dynamicMode: true,
+          simpleStart: true,
+          endpoint: '/request',
+          initial: null,
+          ...(practiceEndpoint ? { practiceEndpoint } : {}),
+        }),
+      );
+      expect(html.match(/id="practice-record"/g)).toHaveLength(1);
+      expect(html).toContain('最初の練習を見る');
+    }
+    const regular = renderToStaticMarkup(
+      createElement(PersonalLearningRequestCard, {
+        dynamicMode: true,
+        endpoint: '/request',
+        initial: null,
+        practiceEndpoint: '/practice',
+      }),
+    );
+    expect(regular.match(/id="practice-record"/g)).toHaveLength(1);
+    expect(regular).toContain('記録するには');
+  });
+
   it('routes DYNAMIC_V1 away from the fixed AiTrainingCard and keeps fixed legacy behavior', () => {
     expect(programPage).toContain("personalLearningMode(program.settings) === 'DYNAMIC_V1'");
     expect(programPage).toContain(
