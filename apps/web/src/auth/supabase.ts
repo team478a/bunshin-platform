@@ -44,18 +44,17 @@ export async function createSupabaseServerClient(pendingCookies?: CookieWrite[])
     cookies: {
       getAll: () => store.getAll(),
       setAll: (values) => {
+        const secure = new URL(process.env['APP_URL'] ?? url).protocol === 'https:';
         const writes = values.map(({ name, value, options }) => ({
           name,
           value,
-          options: /-code-verifier(?:\.\d+)?$/.test(name)
-            ? {
-                ...options,
-                maxAge: value ? 600 : 0,
-                httpOnly: true,
-                sameSite: 'lax' as const,
-                secure: new URL(process.env['APP_URL'] ?? url).protocol === 'https:',
-              }
-            : options,
+          options: {
+            ...options,
+            httpOnly: true,
+            sameSite: 'lax' as const,
+            secure,
+            ...(/-code-verifier(?:\.\d+)?$/.test(name) && { maxAge: value ? 600 : 0 }),
+          },
         }));
         if (pendingCookies) {
           pendingCookies.push(...writes);
