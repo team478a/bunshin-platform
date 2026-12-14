@@ -4,7 +4,7 @@ import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
   parseStoredPersonalLearningEvidenceSubmission,
   parsePersonalLearningCallAdmissionPolicy,
-  validateLearningLessonProposal,
+  validateStoredLearningLessonProposal,
   type AiCallMeasurement,
 } from '@bunshin/application';
 import { ApplicationError } from '@bunshin/shared';
@@ -112,7 +112,7 @@ export async function executePersonalLearningEvidenceReview(input: {
   if (!assignment) throw new ApplicationError('NOT_FOUND', 'practice assignment unavailable');
   const dynamic = object(object(assignment.displaySnapshot).dynamicPractice);
   const candidate = object(dynamic.candidate);
-  const proposal = validateLearningLessonProposal(candidate.proposal);
+  const proposal = validateStoredLearningLessonProposal(candidate.proposal);
   const originalWish = candidate.originalText;
   const submission = parseStoredPersonalLearningEvidenceSubmission(answer.answer);
   if (

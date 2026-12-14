@@ -2,7 +2,7 @@ import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
   PERSONAL_LEARNING_PRACTICE_VERSION,
   parseStoredPersonalLearningEvidenceSubmission,
-  validateLearningLessonProposal,
+  validateStoredLearningLessonProposal,
   validatePersonalLearningEvidenceSubmission,
   type PersonalLearningActor,
 } from '@bunshin/application';
@@ -113,7 +113,7 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
           submission.materialVersion !== candidate.materialVersion
         )
           denied();
-        validateLearningLessonProposal(candidate.proposal);
+        validateStoredLearningLessonProposal(candidate.proposal);
         if (object(candidate.proposal).status !== 'READY') denied();
         validatePersonalLearningEvidenceSubmission({
           kind: submission.kind,

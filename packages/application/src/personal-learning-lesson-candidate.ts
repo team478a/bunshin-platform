@@ -97,6 +97,16 @@ export function validateLearningLessonProposal(value: unknown): LearningLessonPr
   if (v.status === 'OUT_OF_SCOPE' && (v.questions as string[]).length) return fail();
   return structuredClone(v) as unknown as LearningLessonProposal;
 }
+
+/** Read newer stored candidates in the legacy text view without accepting new provider fields. */
+export function validateStoredLearningLessonProposal(value: unknown): LearningLessonProposal {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return validateLearningLessonProposal(value);
+  const legacy = Object.fromEntries(
+    Object.entries(value).filter(([key]) => key !== 'interaction' && key !== 'intentAnalysis'),
+  );
+  return validateLearningLessonProposal(legacy);
+}
 export interface LearningCandidateRepository {
   readCandidate(actor: PersonalLearningActor): Promise<SavedLearningLessonCandidate | null>;
   save(input: {

@@ -786,6 +786,72 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         await expect(request.readRequest(f.actor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
       },
     );
+    it('opens newer saved material as validated text on the legacy release', async () => {
+      const f = await dynamicPracticeFixture('EXTERNAL');
+      const candidate = await f.candidates.readCandidate(f.actor);
+      if (!candidate) throw new Error('candidate missing');
+      await client.personalLearningRequest.update({
+        where: { id: f.request.id },
+        data: {
+          lessonCandidate: {
+            ...candidate,
+            proposal: {
+              ...candidate.proposal,
+              interaction: { version: 'LEARNING_INTERACTIVE_V1' },
+            },
+          },
+        },
+      });
+      const current = await f.practice.startPractice(f.start);
+      expect(current.candidate.proposal).toEqual(candidate.proposal);
+      const assignment = await client.programMissionAssignment.findUniqueOrThrow({
+        where: { id: current.assignmentId },
+      });
+      const snapshot = structuredClone(assignment.displaySnapshot) as {
+        dynamicPractice: { candidate: { proposal: Record<string, unknown> } };
+      };
+      snapshot.dynamicPractice.candidate.proposal.interaction = {
+        version: 'LEARNING_INTERACTIVE_V1',
+      };
+      await client.programMissionAssignment.update({
+        where: { id: current.assignmentId },
+        data: { displaySnapshot: snapshot as unknown as Prisma.InputJsonValue },
+      });
+      expect((await f.practice.readPractice(f.actor)).current?.candidate.proposal).toEqual(
+        candidate.proposal,
+      );
+      const submitted = await new PrismaTrainingAnswerRepository(client, () => now).submit({
+        workspaceId: f.scope.workspaceId,
+        groupId: f.scope.groupId,
+        actorUserId: f.actor.actorUserId,
+        programEnrollmentId: f.enrollment.id,
+        missionAssignmentId: current.assignmentId,
+        answer: '見出しを一か所直した文章です。',
+        practiceEvidence: {
+          kind: 'TEXT',
+          content: '見出しを一か所直した文章です。',
+          expectedRevision: 0,
+          candidateId: current.candidate.id,
+          materialVersion: current.candidate.materialVersion,
+        },
+        idempotencyKey: randomUUID(),
+        occurredAt: now,
+      });
+      if (submitted.outcome !== 'SUBMITTED') throw new Error('evidence not saved');
+      await expect(
+        new PrismaPersonalLearningAssessmentGate(client, () => now).authorizeAssessment(
+          f.actor,
+          current.assignmentId,
+          submitted.answer.id,
+        ),
+      ).resolves.toBeUndefined();
+      const stored = await client.personalLearningRequest.findUniqueOrThrow({
+        where: { id: f.request.id },
+      });
+      expect(stored.lessonCandidate).toMatchObject({
+        proposal: { interaction: { version: 'LEARNING_INTERACTIVE_V1' } },
+      });
+    });
     it('dynamic practice: starts once without a prepared Profile and keeps original material across a new wish', async () => {
       const f = await dynamicPracticeFixture();
       expect(await client.trainingParticipantProfile.count()).toBe(0);
