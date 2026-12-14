@@ -14,7 +14,7 @@ import {
   TRAINING_BARRIER_REASONS,
   TrainingRuntimeError,
 } from '@bunshin/capability-training';
-import { requestIdFromHeader } from '@bunshin/observability';
+import { createLogger, requestIdFromHeader } from '@bunshin/observability';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { z } from 'zod';
 import { currentUserProvider } from '../auth/current-user';
@@ -23,6 +23,7 @@ import { resolveMemberServiceContext } from '../services/public-service';
 import { enqueueAiTrainingEvaluation } from '../services/ai-training-evaluation-queue';
 import { requirePersonalLearningPilotForReservedProgram } from '../services/personal-learning-pilot-access';
 
+const logger = createLogger();
 const uuid = z.string().uuid();
 const submissionSchema = z
   .object({
@@ -96,8 +97,22 @@ const mappedError = (error: unknown) => {
   return new ApplicationError(error.code === 'NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', error.message);
 };
 
-const failure = (error: unknown, requestId: string) => {
+const failure = (error: unknown, requestId: string, operation?: string) => {
   const mapped = toApiError(mappedError(error), requestId);
+  if (operation && mapped.status >= 500) {
+    // Error messages and Prisma metadata may contain submitted text or database configuration.
+    const diagnostic = error as { code?: unknown; meta?: { code?: unknown } } | null;
+    const code = diagnostic?.code;
+    const sqlState = diagnostic?.meta?.code;
+    logger.error('training participant write failed', {
+      requestId,
+      operation,
+      errorCode: mapped.body.error.code,
+      prismaCode: typeof code === 'string' && /^P[0-9]{4}$/.test(code) ? code : undefined,
+      sqlState:
+        typeof sqlState === 'string' && /^[A-Z0-9]{5}$/.test(sqlState) ? sqlState : undefined,
+    });
+  }
   return Response.json(mapped.body, {
     status: mapped.status,
     headers: { 'cache-control': 'private, no-store' },
@@ -186,6 +201,7 @@ export async function submitAiTrainingAnswerResponse(
   rawEnrollmentId: string,
 ) {
   const requestId = requestIdFromHeader(request.headers.get('x-request-id'));
+  let operation = 'answer_access';
   try {
     requireSameOrigin(request);
     if (!request.headers.get('content-type')?.startsWith('application/json')) {
@@ -204,6 +220,7 @@ export async function submitAiTrainingAnswerResponse(
       actor.userId,
       service,
     );
+    operation = 'answer_save';
     const result = await new db.PrismaTrainingAnswerRepository(db.prisma).submit({
       workspaceId: service.workspaceId,
       groupId: service.serviceId,
@@ -222,6 +239,7 @@ export async function submitAiTrainingAnswerResponse(
       outcome: 'SUBMITTED' | 'ALREADY_SUBMITTED';
       answer: { id: string };
     };
+    operation = 'answer_evaluation_enqueue';
     await enqueueAiTrainingEvaluation({
       workspaceId: service.workspaceId,
       groupId: service.serviceId,
@@ -232,7 +250,7 @@ export async function submitAiTrainingAnswerResponse(
     });
     return response(result, requestId);
   } catch (error) {
-    return failure(error, requestId);
+    return failure(error, requestId, operation);
   }
 }
 
@@ -242,6 +260,7 @@ export async function recordAiTrainingInteractionResponse(
   rawEnrollmentId: string,
 ) {
   const requestId = requestIdFromHeader(request.headers.get('x-request-id'));
+  let operation = 'interaction_access';
   try {
     requireSameOrigin(request);
     if (!request.headers.get('content-type')?.startsWith('application/json')) {
@@ -260,6 +279,7 @@ export async function recordAiTrainingInteractionResponse(
       actor.userId,
       service,
     );
+    operation = 'interaction_save';
     const result = await new db.PrismaTrainingInteractionRepository(db.prisma).record({
       workspaceId: service.workspaceId,
       groupId: service.serviceId,
@@ -276,7 +296,7 @@ export async function recordAiTrainingInteractionResponse(
     }
     return response(result, requestId);
   } catch (error) {
-    return failure(error, requestId);
+    return failure(error, requestId, operation);
   }
 }
 
