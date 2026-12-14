@@ -22,6 +22,7 @@ import { requireSameOrigin } from '../auth/request-security';
 import { resolveMemberServiceContext } from '../services/public-service';
 import { enqueueAiTrainingEvaluation } from '../services/ai-training-evaluation-queue';
 import { requirePersonalLearningPilotForReservedProgram } from '../services/personal-learning-pilot-access';
+import { parseTrainingJson } from './ai-training-json';
 
 const logger = createLogger();
 const uuid = z.string().uuid();
@@ -93,6 +94,8 @@ const response = (data: unknown, requestId: string) =>
   Response.json({ data, requestId }, { headers: { 'cache-control': 'private, no-store' } });
 
 const mappedError = (error: unknown) => {
+  if (error instanceof z.ZodError)
+    return new ApplicationError('VALIDATION_ERROR', 'invalid training request');
   if (!(error instanceof TrainingRuntimeError)) return error;
   return new ApplicationError(error.code === 'NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', error.message);
 };
@@ -161,7 +164,7 @@ export async function saveAiTrainingProfileResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      profileSchema.parseAsync(request.json()),
+      parseTrainingJson(request, profileSchema),
     ]);
     const programEnrollmentId = uuid.parse(rawEnrollmentId);
     const db = await import('@bunshin/database');
@@ -211,7 +214,7 @@ export async function submitAiTrainingAnswerResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      submissionSchema.parseAsync(request.json()),
+      parseTrainingJson(request, submissionSchema),
     ]);
     const db = await import('@bunshin/database');
     await requirePersonalLearningPilotForReservedProgram(
@@ -270,7 +273,7 @@ export async function recordAiTrainingInteractionResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      interactionSchema.parseAsync(request.json()),
+      parseTrainingJson(request, interactionSchema),
     ]);
     const db = await import('@bunshin/database');
     await requirePersonalLearningPilotForReservedProgram(
@@ -315,7 +318,7 @@ export async function recordAiTrainingBarrierResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      barrierSchema.parseAsync(request.json()),
+      parseTrainingJson(request, barrierSchema),
     ]);
     const db = await import('@bunshin/database');
     const result = await new db.PrismaTrainingBarrierRepository(db.prisma).record({
@@ -353,7 +356,7 @@ export async function recordAiTrainingWorkResultResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      workResultSchema.parseAsync(request.json()),
+      parseTrainingJson(request, workResultSchema),
     ]);
     const db = await import('@bunshin/database');
     const result = await new db.PrismaTrainingWorkResultRepository(db.prisma).record({
@@ -415,7 +418,7 @@ export async function saveAiTrainingToolkitItemResponse(
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
     const [service, value] = await Promise.all([
       resolveMemberServiceContext(serviceSlug, actor.userId),
-      toolkitSaveSchema.parseAsync(request.json()),
+      parseTrainingJson(request, toolkitSaveSchema),
     ]);
     const db = await import('@bunshin/database');
     const result = await new db.PrismaTrainingToolkitRepository(db.prisma).save({
