@@ -295,14 +295,20 @@ export async function recordAiTrainingUsageConsent(input: {
 }
 
 /** Rechecked in HTTP/worker paths so UI state or queued work cannot authorize a Provider call. */
-export async function requireAiTrainingUsageConsent(input: {
-  workspaceId: string;
-  groupId: string;
-  enrollmentId: string;
-  userId: string;
-}) {
+export async function requireAiTrainingUsageConsent(
+  input: { workspaceId: string; groupId: string; enrollmentId: string; userId: string },
+  transaction?: Pick<
+    typeof import('@bunshin/database').prisma,
+    | 'programEnrollment'
+    | 'groupMembership'
+    | 'serviceProgram'
+    | 'personalLearningPilotSeat'
+    | 'aiTrainingUsageConsent'
+  >,
+) {
   const db = await import('@bunshin/database');
-  const enrollment = await db.prisma.programEnrollment.findFirst({
+  const client = transaction ?? db.prisma;
+  const enrollment = await client.programEnrollment.findFirst({
     where: {
       id: input.enrollmentId,
       workspaceId: input.workspaceId,
@@ -314,7 +320,7 @@ export async function requireAiTrainingUsageConsent(input: {
   });
   if (!enrollment) throw new ApplicationError('NOT_FOUND', 'AI training consent required');
   const [membership, program] = await Promise.all([
-    db.prisma.groupMembership.findFirst({
+    client.groupMembership.findFirst({
       where: {
         id: enrollment.groupMembershipId,
         workspaceId: input.workspaceId,
@@ -324,7 +330,7 @@ export async function requireAiTrainingUsageConsent(input: {
       },
       select: { id: true, serviceRole: true },
     }),
-    db.prisma.serviceProgram.findFirst({
+    client.serviceProgram.findFirst({
       where: {
         id: enrollment.serviceProgramId,
         workspaceId: input.workspaceId,
@@ -340,7 +346,7 @@ export async function requireAiTrainingUsageConsent(input: {
   const offerPolicy = personalLearningOfferPolicy(program.settings);
   if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'AI training consent required');
   const identity = aiTrainingConsentIdentity(offerPolicy);
-  const seat = await db.prisma.personalLearningPilotSeat.findFirst({
+  const seat = await client.personalLearningPilotSeat.findFirst({
     where: {
       workspaceId: input.workspaceId,
       groupId: input.groupId,
@@ -352,7 +358,7 @@ export async function requireAiTrainingUsageConsent(input: {
   });
   if (!seat || !hasEligibleSeat(membership.serviceRole, seat))
     throw new ApplicationError('NOT_FOUND', 'AI training consent required');
-  const consent = await db.prisma.aiTrainingUsageConsent.findFirst({
+  const consent = await client.aiTrainingUsageConsent.findFirst({
     where: {
       workspaceId: input.workspaceId,
       groupId: input.groupId,
