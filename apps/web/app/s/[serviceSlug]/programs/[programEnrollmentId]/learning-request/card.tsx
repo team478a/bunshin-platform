@@ -2,6 +2,7 @@
 
 import design from '../../../../../../src/components/manaberu-learner.module.css';
 import { useRef, useState } from 'react';
+import { browserLearningDevice } from '@bunshin/capability-training';
 import { LearningCandidateCard } from './candidate-card';
 import { LearningPracticeCard } from './practice-card';
 import { LearningConversationCard } from './conversation-card';
@@ -22,6 +23,7 @@ export function PersonalLearningRequestCard({
   dynamicMode = false,
   simpleStart = false,
   firstTopicEndpoint,
+  browserMaterialHref,
   endpoint,
   initial,
   candidateEndpoint,
@@ -35,6 +37,7 @@ export function PersonalLearningRequestCard({
   dynamicMode?: boolean;
   simpleStart?: boolean;
   firstTopicEndpoint?: string;
+  browserMaterialHref?: string | undefined;
   endpoint: string;
   initial: SavedPersonalLearningRequest | null;
   candidateEndpoint?: string;
@@ -331,6 +334,11 @@ export function PersonalLearningRequestCard({
         <p role="status" aria-label="学習の状態">
           {message}
         </p>
+      )}
+      {browserMaterialHref && saved && matchesSaved && browserLearningDevice(saved) && (
+        <section className="service-entry__card" aria-label="操作教材">
+          <a href={topicUrl(browserMaterialHref)}>画像付き操作教材を確認する</a>
+        </section>
       )}
       {conversationEndpoint && saved && matchesSaved && (
         <div className={design.panel} id="conversation-record">

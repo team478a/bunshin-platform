@@ -1,6 +1,10 @@
 import design from '../../../../../../src/components/manaberu-learner.module.css';
 import { MANABERU_SERVICE_SLUG } from '../../../../../../src/services/service-auth-brand';
 import { notFound, redirect } from 'next/navigation';
+import {
+  browserLearningProgram,
+  learningMaterialPath,
+} from '../../../../../../src/services/browser-learning-material';
 import { ApplicationError } from '@bunshin/shared';
 import { resolveAuthenticatedMemberServicePage } from '../../../../../../src/services/member-service-page';
 import {
@@ -296,6 +300,11 @@ export default async function Page({
           />
         )}
         <PersonalLearningRequestCard
+          browserMaterialHref={
+            browserLearningProgram(program?.settings, programEnrollmentId)
+              ? learningMaterialPath(serviceSlug, programEnrollmentId, input.topicId)
+              : undefined
+          }
           dynamicMode={dynamicProgram}
           simpleStart={simpleStart}
           endpoint={`/api/services/${serviceSlug}/ai-training/enrollments/${programEnrollmentId}/learning-request${topicQuery}`}

@@ -1,0 +1,90 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import {
+  browserMaterialActor,
+  hasBrowserMaterialDetail,
+  materialIdSchema,
+  readBrowserMaterial,
+  searchBrowserMaterials,
+} from '../../../../../src/services/browser-materials';
+import styles from '../../../../../src/components/browser-material.module.css';
+import {
+  BrowserMaterialView,
+  dateLabel,
+  deviceLabel,
+} from '../../../../../src/components/browser-material-view';
+
+export const dynamic = 'force-dynamic';
+
+export default async function BrowserMaterialsPage(props: {
+  params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{
+    q?: string | string[];
+    material?: string | string[];
+    step?: string | string[];
+  }>;
+}) {
+  const { workspaceId } = await props.params;
+  const actor = await browserMaterialActor(workspaceId);
+  if (!actor) notFound();
+  const base = `/organizations/${workspaceId}/browser-materials` as const;
+  const search = await props.searchParams;
+  const query = typeof search.q === 'string' ? search.q.trim().slice(0, 100) : '';
+  if (!search.material) {
+    const materials = await searchBrowserMaterials(actor, query);
+    return (
+      <main className={styles.page}>
+        <h1>操作教材</h1>
+        <form className={styles.search}>
+          <label htmlFor="material-search">教材名</label>
+          <input id="material-search" name="q" defaultValue={query} maxLength={100} type="search" />
+          <button type="submit">検索</button>
+        </form>
+        <ul className={styles.list}>
+          {materials.map((material) => (
+            <li key={material.id}>
+              <Link href={{ pathname: base, query: { material: material.id, q: query } }}>
+                {material.title}
+              </Link>
+              <p>{material.goal}</p>
+              <small>
+                {deviceLabel(material.recipe?.device ?? 'desktop')} · 検証{' '}
+                {dateLabel(material.verifiedAt)}
+              </small>
+            </li>
+          ))}
+        </ul>
+        {materials.length === 0 ? <p>教材が見つかりません。</p> : null}
+      </main>
+    );
+  }
+
+  const id = materialIdSchema.safeParse(search.material);
+  if (!id.success) notFound();
+  const material = await readBrowserMaterial(actor, id.data);
+  if (!material) notFound();
+  const ordinal =
+    typeof search.step === 'string' && /^[1-9]\d{0,8}$/.test(search.step) ? Number(search.step) : 1;
+  const step = material.steps[ordinal - 1];
+  if (!step) notFound();
+  const showDetail = await hasBrowserMaterialDetail(actor, material.id, step.ordinal);
+  const stepHref = (value: number) => ({
+    pathname: base,
+    query: { material: material.id, step: value, q: query },
+  });
+  const imageBase = `/api/browser-materials/${workspaceId}/${material.id}/${step.ordinal}`;
+
+  return (
+    <main className={styles.page}>
+      <Link href={{ pathname: base, query: { q: query } }}>教材一覧</Link>
+      <BrowserMaterialView
+        material={material}
+        device={material.recipe?.device ?? 'desktop'}
+        ordinal={ordinal}
+        showDetail={showDetail}
+        stepHref={stepHref}
+        imageHref={(variant) => imageBase + '/' + variant}
+      />
+    </main>
+  );
+}

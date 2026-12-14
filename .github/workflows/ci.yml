@@ -78,6 +78,13 @@ jobs:
       - run: pnpm db:migrate:deploy
       - run: pnpm db:assert-ready
       - run: pnpm test:integration
+      - name: Verify browser capture and material persistence
+        env:
+          BROWSER_WORKER_LIVE_TESTS: '1'
+        run: |
+          bash .github/scripts/prepare-browser-worker-ci.sh
+          pnpm --filter @bunshin/browser-worker exec vitest run test/chromium.test.ts
+          pnpm --filter @bunshin/database exec vitest run test/database.integration.test.ts -t 'saves and reuses actual browser-worker images'
       - name: Install native PostgreSQL client for release tests
         run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
       - name: Verify native release transactions and Prisma history on disposable PostgreSQL
