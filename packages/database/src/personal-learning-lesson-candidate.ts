@@ -5,6 +5,7 @@ import {
   LEARNING_CANDIDATE_POLICY,
   isManaberuSimpleLessonPrompt,
   validateLearningLessonProposal,
+  validateStoredLearningLessonProposal,
   type LearningCandidateRepository,
   type SavedLearningLessonCandidate,
 } from '@bunshin/application';
@@ -49,7 +50,7 @@ export class PrismaLearningCandidateRepository
       : [];
     return {
       ...c,
-      proposal: validateLearningLessonProposal(c.proposal),
+      proposal: validateStoredLearningLessonProposal(c.proposal),
       toolFeatureSources,
       confirmedAt: confirmed?.toISOString() ?? null,
     };

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { isManaberuSimpleLessonPrompt, validateLearningLessonProposal } from '../src';
+import {
+  isManaberuSimpleLessonPrompt,
+  validateLearningLessonProposal,
+  validateStoredLearningLessonProposal,
+} from '../src';
 const ready = {
   status: 'READY',
   reason: '本人が行う練習',
@@ -12,6 +16,18 @@ const ready = {
   criteria: ['目的に合う変更を説明できる'],
 };
 describe('versioned learning proposal', () => {
+  it('falls back to the validated text of newer stored material without accepting extra provider output', () => {
+    const newer = {
+      ...ready,
+      interaction: { version: 'LEARNING_INTERACTIVE_V1' },
+      intentAnalysis: { kind: 'practice' },
+    };
+    expect(validateStoredLearningLessonProposal(newer)).toEqual(ready);
+    expect(newer.interaction).toEqual({ version: 'LEARNING_INTERACTIVE_V1' });
+    expect(() => validateLearningLessonProposal(newer)).toThrow();
+    expect(() => validateStoredLearningLessonProposal({ ...newer, unexpected: true })).toThrow();
+    expect(() => validateStoredLearningLessonProposal({ ...newer, criteria: [] })).toThrow();
+  });
   it.each([
     ['lesson-simple-start-v1', true],
     ['lesson-simple-start-v1-adaptive-practice-v1', true],
