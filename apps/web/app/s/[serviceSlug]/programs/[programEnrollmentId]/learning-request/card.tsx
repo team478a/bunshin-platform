@@ -28,6 +28,7 @@ export function PersonalLearningRequestCard({
   initialCandidate = null,
   practiceEndpoint,
   initialPractice = { allowed: false, current: null },
+  recoveryEnabled = false,
   conversationEndpoint,
   initialConversation = null,
 }: {
@@ -40,6 +41,7 @@ export function PersonalLearningRequestCard({
   initialCandidate?: SavedLearningLessonCandidate | null;
   practiceEndpoint?: string;
   initialPractice?: PersonalLearningPracticeState;
+  recoveryEnabled?: boolean;
   conversationEndpoint?: string | undefined;
   initialConversation?: PersonalLearningConversationState | null | undefined;
 }) {
@@ -305,6 +307,7 @@ export function PersonalLearningRequestCard({
             key={practice.current?.assignmentId ?? 'pending'}
             endpoint={topicUrl(practiceEndpoint)}
             state={practice}
+            recoveryEnabled={recoveryEnabled}
             plainLanguage={dynamicMode}
             simpleStart={simpleStart}
             candidate={

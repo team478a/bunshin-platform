@@ -1,11 +1,79 @@
 import { ApplicationError } from '@bunshin/shared';
 import type { PersonalLearningActor } from './personal-learning-persistence';
-import type { SavedLearningLessonCandidate } from './personal-learning-lesson-candidate';
+import {
+  validateLearningLessonProposal,
+  type LearningLessonProposal,
+  type SavedLearningLessonCandidate,
+} from './personal-learning-lesson-candidate';
+import type { LearningInteractiveMaterial } from './personal-learning-interactive-material';
 import type { SavedPersonalLearningRequest } from './personal-learning-request';
 import type { PracticeSupportState } from './personal-learning-practice-support';
 
 export const PERSONAL_LEARNING_PRACTICE_VERSION = 'PERSONAL_LEARNING_PRACTICE_V1';
 export const PERSONAL_LEARNING_PRACTICE_MISSION = 'PERSONAL_LEARNING_DYNAMIC_PRACTICE';
+export const PERSONAL_LEARNING_PRACTICE_FEEDBACK = 'PERSONAL_LEARNING_PRACTICE_FEEDBACK';
+export const PERSONAL_LEARNING_RECOVERY_PROPOSAL_EVENT = 'PERSONAL_LEARNING_RECOVERY_PROPOSED';
+export const PERSONAL_LEARNING_RECOVERY_REQUEST_KEY_PREFIX = 'practice-recovery:';
+export const PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH = 240;
+
+export function validateRecoveryLessonProposal(
+  value: unknown,
+  previousInteraction?: LearningInteractiveMaterial,
+  previousOutcome?: string,
+): LearningLessonProposal {
+  const proposal = validateLearningLessonProposal(value);
+  if (proposal.status === 'NEEDS_CONTEXT' && proposal.questions.length !== 1)
+    throw new ApplicationError('VALIDATION_ERROR', 'recovery clarification must ask one question');
+  if (proposal.status !== 'READY') return proposal;
+  const normalize = (text: string) =>
+    text.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+  const interaction = proposal.interaction;
+  const objective = normalize(previousOutcome ?? previousInteraction?.objective ?? '');
+  if (
+    !interaction ||
+    interaction.difficulty !== 'GUIDED' ||
+    (previousInteraction &&
+      (previousInteraction.format === interaction.format ||
+        normalize(previousInteraction.scenario) === normalize(interaction.scenario) ||
+        normalize(previousInteraction.question) === normalize(interaction.question)))
+  )
+    throw new ApplicationError(
+      'VALIDATION_ERROR',
+      'recovery interaction must use a new guided exercise',
+    );
+  if (
+    objective &&
+    objective.length <= PERSONAL_LEARNING_RECOVERY_OBJECTIVE_MAX_LENGTH &&
+    normalize(proposal.outcome) !== objective
+  )
+    throw new ApplicationError(
+      'VALIDATION_ERROR',
+      'recovery exercise must keep the learning objective',
+    );
+  return proposal;
+}
+export const PRACTICE_FEEDBACK_CATEGORIES = [
+  'INSTRUCTIONS_UNCLEAR',
+  'PRACTICE_TOO_DIFFICULT',
+  'USE_SPREADSHEET',
+  'USE_EMAIL',
+  'USE_IMAGE',
+  'USE_WEBSITE',
+  'USE_OTHER_MATERIAL',
+] as const;
+export type PracticeFeedbackCategory = (typeof PRACTICE_FEEDBACK_CATEGORIES)[number];
+export const practiceFeedbackLabel: Record<PracticeFeedbackCategory, string> = {
+  INSTRUCTIONS_UNCLEAR: '何から始めるか分からない',
+  PRACTICE_TOO_DIFFICULT: '練習が難しい',
+  USE_SPREADSHEET: '表やスプレッドシートを使いたい',
+  USE_EMAIL: 'メールを使いたい',
+  USE_IMAGE: '写真や画像を使いたい',
+  USE_WEBSITE: 'ホームページを使いたい',
+  USE_OTHER_MATERIAL: 'その他の資料を使いたい',
+};
+export function isPracticeFeedbackCategory(value: unknown): value is PracticeFeedbackCategory {
+  return PRACTICE_FEEDBACK_CATEGORIES.some((category) => category === value);
+}
 export const PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION = 'PERSONAL_LEARNING_EVIDENCE_V1';
 export type PersonalLearningEvidenceKind = 'TEXT' | 'SELF_REPORT';
 export type PersonalLearningEvidenceReviewState =
@@ -49,6 +117,8 @@ export interface PersonalLearningPractice {
   support: PracticeSupportState;
   submissions: PersonalLearningPracticeSubmission[];
   nextCandidate: SavedLearningLessonCandidate | null;
+  recoveryCandidate?: SavedLearningLessonCandidate | null;
+  feedback?: PracticeFeedbackCategory[];
 }
 
 export function validatePersonalLearningEvidenceSubmission(input: {
@@ -142,6 +212,16 @@ export interface PersonalLearningPracticeRepository {
     assignmentId: string;
     operationId: string;
   }): Promise<SavedPersonalLearningRequest>;
+  createRecoveryPracticeRequest(input: {
+    actor: PersonalLearningActor;
+    assignmentId: string;
+    operationId: string;
+  }): Promise<SavedPersonalLearningRequest>;
+  recordPracticeFeedback(input: {
+    actor: PersonalLearningActor;
+    assignmentId: string;
+    category: PracticeFeedbackCategory;
+  }): Promise<PersonalLearningPracticeState>;
   recordPracticeNote(input: {
     actor: PersonalLearningActor;
     assignmentId: string;

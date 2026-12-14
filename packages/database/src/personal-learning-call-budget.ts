@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import {
   reservePersonalLearningCallCost,
+  readManaberuStagingEvaluation,
+  MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS,
   type AiTokenPricing,
   type PersonalLearningCallAdmissionPolicy,
 } from '@bunshin/application';
@@ -45,5 +47,27 @@ export async function reserveLearningProgramBudget(
       BigInt(policy.dailyCostLimitUsdMicros)
   )
     throw new ApplicationError('FORBIDDEN', 'learning call limit reached');
+  const evaluation = readManaberuStagingEvaluation(process.env, occurredAt);
+  if (
+    evaluation &&
+    evaluation.policy.workspaceId === where.workspaceId &&
+    evaluation.policy.groupId === where.groupId &&
+    evaluation.policy.serviceProgramId === where.serviceProgramId
+  ) {
+    const run = { ...where, admittedAt: { gte: evaluation.startedAt } };
+    const [runUnknown, runTotal] = await Promise.all([
+      tx.personalLearningCallAdmission.count({ where: { ...run, reservedCostUsdMicros: null } }),
+      tx.personalLearningCallAdmission.aggregate({
+        where: run,
+        _sum: { reservedCostUsdMicros: true },
+      }),
+    ]);
+    if (
+      runUnknown > 0 ||
+      (runTotal._sum.reservedCostUsdMicros ?? 0n) + BigInt(reservation.reservedCostUsdMicros) >
+        BigInt(MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS)
+    )
+      throw new ApplicationError('FORBIDDEN', 'staging evaluation budget reached');
+  }
   return reservation;
 }
