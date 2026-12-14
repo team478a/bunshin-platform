@@ -374,6 +374,8 @@ model ServiceProgram {
   createdAt                DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  browserFixtureMaterials BrowserFixtureMaterial[]
+
   @@unique([workspaceId, groupId, id])
   @@index([workspaceId, groupId, status])
   @@map("service_programs")
@@ -2917,6 +2919,7 @@ model Workspace {
 }
 
 model WorkspaceMembership {
+  browserFixtureRecipes BrowserFixtureRecipe[]
   id          String           @id @default(uuid()) @db.Uuid
   workspaceId String           @map("workspace_id") @db.Uuid
   userId      String           @map("user_id") @db.Uuid
@@ -9082,4 +9085,64 @@ model ExternalReadGrant {
 
   @@index([workspaceId, groupId, groupMembershipId, userId, grantedAt], map: "external_read_grants_owner_idx")
   @@map("external_read_grants")
+}
+model BrowserFixtureRecipe {
+  materials      BrowserFixtureMaterial[]
+  id             String              @id @default(uuid()) @db.Uuid
+  workspaceId    String              @map("workspace_id") @db.Uuid
+  actorId        String              @map("actor_id") @db.Uuid
+  fixtureVersion String              @map("fixture_version") @db.VarChar(64)
+  device         String              @db.VarChar(12)
+  planHash       String              @map("plan_hash") @db.Char(64)
+  plan           Json
+  sourceJobId    String              @map("source_job_id") @db.Uuid
+  sourceAttempt  Int                 @map("source_attempt")
+  verifiedAt     DateTime            @map("verified_at") @db.Timestamptz(6)
+  membership     WorkspaceMembership @relation(fields: [workspaceId, actorId], references: [workspaceId, userId], onDelete: Cascade, map: "browser_fixture_recipes_membership_fkey")
+
+  @@unique([workspaceId, actorId, fixtureVersion, device, planHash], map: "browser_fixture_recipes_content_key")
+  @@map("browser_fixture_recipes")
+}
+
+model BrowserFixtureMaterial {
+  id             String                       @id @default(uuid()) @db.Uuid
+  recipeId       String?                      @map("recipe_id") @db.Uuid
+  workspaceId    String?                      @map("workspace_id") @db.Uuid
+  groupId        String?                      @map("group_id") @db.Uuid
+  programId      String?                      @map("program_id") @db.Uuid
+  fixtureDevice  String?                      @map("fixture_device") @db.VarChar(16)
+  revision       Int
+  title          String                       @db.VarChar(160)
+  goal           String                       @db.VarChar(400)
+  preparation    String                       @db.VarChar(400)
+  practice       String                       @db.VarChar(600)
+  checkpoint     String                       @db.VarChar(400)
+  verifiedAt     DateTime                     @map("verified_at") @db.Timestamptz(6)
+  semanticDigest String?                      @map("semantic_digest") @db.Char(64)
+  reviewedAt     DateTime?                    @map("reviewed_at") @db.Timestamptz(6)
+  reviewRequestedAt DateTime?                 @map("review_requested_at") @db.Timestamptz(6)
+  sourceJobId    String                       @map("source_job_id") @db.Uuid
+  sourceAttempt  Int                          @map("source_attempt")
+  recipe         BrowserFixtureRecipe?        @relation(fields: [recipeId], references: [id], onDelete: Cascade, map: "browser_fixture_materials_recipe_fkey")
+  program        ServiceProgram?              @relation(fields: [workspaceId, groupId, programId], references: [workspaceId, groupId, id], onDelete: Cascade, map: "browser_fixture_materials_program_fkey")
+  steps          BrowserFixtureMaterialStep[]
+
+  @@unique([recipeId, revision], map: "browser_fixture_materials_recipe_revision_key")
+  @@unique([workspaceId, groupId, programId, fixtureDevice, revision], map: "browser_fixture_materials_program_revision_key")
+  @@map("browser_fixture_materials")
+}
+
+model BrowserFixtureMaterialStep {
+  materialId  String                 @map("material_id") @db.Uuid
+  ordinal     Int
+  stepId      String                 @map("step_id") @db.VarChar(64)
+  instruction String                 @db.VarChar(400)
+  beforeImage Bytes                  @map("before_image") @db.ByteA
+  afterImage  Bytes                  @map("after_image") @db.ByteA
+  detailImage Bytes?                 @map("detail_image") @db.ByteA
+  material    BrowserFixtureMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade, map: "browser_fixture_material_steps_material_fkey")
+
+  @@id([materialId, ordinal], map: "browser_fixture_material_steps_pkey")
+  @@unique([materialId, stepId], map: "browser_fixture_material_steps_material_step_key")
+  @@map("browser_fixture_material_steps")
 }
