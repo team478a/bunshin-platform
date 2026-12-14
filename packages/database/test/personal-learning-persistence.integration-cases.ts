@@ -8,7 +8,7 @@ import { PrismaBrowserLearningMaterials } from '../src/browser-learning-material
 import { PrismaJobRepository } from '../src/automation-jobs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -371,9 +371,10 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           );
           const videos = new PrismaBrowserMaterialVideos(client);
           await videos.enqueueVideo({ kind: 'learner', learner: f.actor }, materialId);
+          const videoWorker = randomUUID();
           const videoJob = await new ClaimJob(
             new PrismaJobRepository(client, 'browser-fixture'),
-          ).execute('STAGING', randomUUID());
+          ).execute('STAGING', videoWorker);
           if (!videoJob) throw new Error('video job missing');
           assertUserJob(videoJob);
           const videoSteps = await videos.renderInput(videoJob);
@@ -381,14 +382,59 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
             state?.material?.steps.map((step) => step.instruction),
           );
           expect(videoSteps[2]?.afterImage).toEqual(image);
-          await client.job.delete({ where: { id: videoJob.id } });
+          await writeFile(
+            join(root, 'video-input.json'),
+            JSON.stringify({
+              steps: videoSteps.map((step) => ({
+                instruction: step.instruction,
+                beforeImage: step.beforeImage
+                  ? Buffer.from(step.beforeImage).toString('base64')
+                  : null,
+                afterImage: step.afterImage
+                  ? Buffer.from(step.afterImage).toString('base64')
+                  : null,
+                detailImage: step.detailImage
+                  ? Buffer.from(step.detailImage).toString('base64')
+                  : null,
+              })),
+            }),
+          );
+          await promisify(execFile)(
+            process.execPath,
+            ['node_modules/tsx/dist/cli.mjs', 'test/render-captured-fixture.ts', root],
+            { cwd: workerRoot, timeout: 110000, env: environment },
+          );
+          const mp4 = new Uint8Array(await readFile(join(root, 'video-output.mp4')));
+          const video = JSON.parse(await readFile(join(root, 'video-output.json'), 'utf8')) as {
+            captions: string;
+            chapters: string;
+            durationMs: number;
+          };
+          expect(Buffer.from(mp4.subarray(4, 8)).toString('ascii')).toBe('ftyp');
+          for (const step of videoSteps) expect(video.captions).toContain(step.instruction);
+          await videos.finishVideo(videoJob, videoWorker, { ...video, mp4 });
+          expect(
+            await videos.readFile({ kind: 'learner', learner: f.actor }, materialId, 'mp4'),
+          ).toEqual(mp4);
+          await expect(
+            videos.readFile({ kind: 'learner', learner: other.actor }, materialId, 'mp4'),
+          ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+          await videos.enqueueVideo({ kind: 'learner', learner: f.actor }, materialId);
+          expect(
+            await videos.state({ kind: 'learner', learner: f.actor }, materialId),
+          ).toMatchObject({ status: null });
+          expect(
+            await client.job.count({
+              where: { workspaceId: f.scope.workspaceId, jobType: BROWSER_FIXTURE_JOB_TYPE },
+            }),
+          ).toBe(2);
         } finally {
           if (previousEnvironment === undefined) delete process.env['APP_ENV'];
           else process.env['APP_ENV'] = previousEnvironment;
           await rm(root, { recursive: true, force: true });
         }
       },
-      120_000,
+      180_000,
     );
     it('reuses illustrated practice evidence in staging and rejects jobs from another scope', async () => {
       const f = await fixture(false);

@@ -129,6 +129,9 @@ jobs:
           BROWSER_WORKER_LIVE_TESTS: '1'
         run: |
           bash .github/scripts/prepare-browser-worker-ci.sh
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get install -y ffmpeg
+          fi
           pnpm --filter @bunshin/database exec vitest run test/database.integration.test.ts -t 'saves and reuses actual browser-worker images'
       - name: Use the runner's PostgreSQL 16 client for release tests
         run: |
