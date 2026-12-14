@@ -1,5 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
+import type { prisma } from '@bunshin/database';
 import {
   AI_TRAINING_V1_MODULE_KEY,
   isPersonalLearningPilotProgram,
@@ -298,7 +299,7 @@ export async function recordAiTrainingUsageConsent(input: {
 export async function requireAiTrainingUsageConsent(
   input: { workspaceId: string; groupId: string; enrollmentId: string; userId: string },
   transaction?: Pick<
-    typeof import('@bunshin/database').prisma,
+    typeof prisma,
     | 'programEnrollment'
     | 'groupMembership'
     | 'serviceProgram'
