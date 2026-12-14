@@ -184,10 +184,27 @@ describe('Manaberu dynamic learning UI', () => {
         }),
       );
     const enabled = render('/material');
-    expect(enabled).toContain('https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq');
+    expect(enabled).toContain(
+      'https://help.openai.com/ja-jp/articles/12677804-what-is-chatgpt-faq',
+    );
     expect(enabled).toContain('操作画面は確認できていない');
     expect(enabled).not.toContain('画像付き操作教材を確認する');
-    expect(render()).not.toContain('公式案内を開く');
+    const withoutBrowserWorker = render();
+    expect(withoutBrowserWorker).toContain('公式案内を開く');
+    expect(withoutBrowserWorker).toContain('操作画面は確認できていない');
+    expect(withoutBrowserWorker).not.toContain('画像付き操作教材を確認する');
+    const fixed = renderToStaticMarkup(
+      createElement(PersonalLearningRequestCard, { endpoint: '/request', initial }),
+    );
+    expect(fixed).not.toContain('公式案内を開く');
+    const unrelated = renderToStaticMarkup(
+      createElement(PersonalLearningRequestCard, {
+        dynamicMode: true,
+        endpoint: '/request',
+        initial: { ...initial, originalText: 'Canvaの操作を覚えたい' },
+      }),
+    );
+    expect(unrelated).not.toContain('公式案内を開く');
   });
 
   it('uses dynamic-mode detection for learner-facing copy and leaves fixed-mode copy intact', () => {
