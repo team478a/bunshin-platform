@@ -46,6 +46,7 @@ jobs:
       # Regenerate Prisma Client before consumers typecheck against @prisma/client.
       - run: pnpm db:generate --ci-reuse
       - run: pnpm format:check
+      - run: node --test packages/database/scripts/test-browser-materials-release.mjs
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
