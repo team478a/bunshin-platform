@@ -2,7 +2,7 @@
 
 import design from '../../../../../../src/components/manaberu-learner.module.css';
 import { useRef, useState } from 'react';
-import { browserLearningDevice } from '@bunshin/capability-training';
+import { learningOperationMaterialDecision } from '@bunshin/capability-training';
 import { LearningCandidateCard } from './candidate-card';
 import { LearningPracticeCard } from './practice-card';
 import { LearningConversationCard } from './conversation-card';
@@ -219,6 +219,7 @@ export function PersonalLearningRequestCard({
   }
 
   const selectedCandidate = matchesSaved && candidate?.requestId === saved?.id ? candidate : null;
+  const operationMaterial = saved && matchesSaved ? learningOperationMaterialDecision(saved) : null;
   const requestPanel = (
     <div className={`${design.panel} ${design.requestPanel}`} id="learning-request-record">
       <h1>
@@ -335,9 +336,16 @@ export function PersonalLearningRequestCard({
           {message}
         </p>
       )}
-      {browserMaterialHref && saved && matchesSaved && browserLearningDevice(saved) && (
+      {browserMaterialHref && operationMaterial?.kind === 'fixture' && (
         <section className="service-entry__card" aria-label="操作教材">
           <a href={topicUrl(browserMaterialHref)}>画像付き操作教材を確認する</a>
+        </section>
+      )}
+      {dynamicMode && operationMaterial?.kind === 'official-reference' && (
+        <section className={design.panel} aria-label="公式の操作案内">
+          <h2>ChatGPTの使い方を確認する</h2>
+          <p>操作画面は確認できていないため、OpenAIの公式案内をご覧ください。</p>
+          <a href={operationMaterial.url}>公式案内を開く</a>
         </section>
       )}
       {conversationEndpoint && saved && matchesSaved && (
