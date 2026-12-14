@@ -23,6 +23,33 @@ export const practiceFixture = {
   submissions: [],
   nextCandidate: null,
 } satisfies PersonalLearningPractice;
+export const interactivePracticeFixture = {
+  ...practiceFixture,
+  candidate: {
+    ...practiceFixture.candidate,
+    proposal: {
+      ...practiceFixture.candidate.proposal,
+      interaction: {
+        version: 'LEARNING_INTERACTIVE_V1',
+        format: 'DECISION',
+        difficulty: 'GUIDED',
+        estimatedMinutes: 3,
+        title: 'お店の案内を確認する',
+        objective: '確認済みの営業時間を選ぶ',
+        scenario: 'スマートフォンで紹介文を確認します。',
+        sources: [{ label: '営業時間表', text: '開店は10時です。' }],
+        question: 'どの時刻を案内しますか？',
+        options: [
+          { id: 'correct', label: '10時', feedback: '営業時間表と一致します。' },
+          { id: 'wrong', label: '9時', feedback: '営業時間表をもう一度確認します。' },
+        ],
+        correctOptionId: 'correct',
+        criterion: '確認済みの時刻を使う',
+        hint: '営業時間表を見てください。',
+      },
+    },
+  },
+} satisfies PersonalLearningPractice;
 export const supportedPracticeFixture = {
   ...practiceFixture,
   support: {
