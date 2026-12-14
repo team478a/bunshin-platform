@@ -7,11 +7,13 @@ const dependencies = vi.hoisted(() => ({
   enqueue: vi.fn(),
 }));
 vi.mock('../src/auth/current-user', () => ({
-  currentUserProvider: async () => ({ getCurrentUser: async () => ({ userId: 'learner' }) }),
+  currentUserProvider: () =>
+    Promise.resolve({ getCurrentUser: () => Promise.resolve({ userId: 'learner' }) }),
 }));
 vi.mock('../src/auth/request-security', () => ({ requireSameOrigin: vi.fn() }));
 vi.mock('../src/services/public-service', () => ({
-  resolveMemberServiceContext: async () => ({ workspaceId: 'workspace', serviceId: 'group' }),
+  resolveMemberServiceContext: () =>
+    Promise.resolve({ workspaceId: 'workspace', serviceId: 'group' }),
 }));
 vi.mock('../src/services/personal-learning-pilot-access', () => ({
   requirePersonalLearningPilotForReservedProgram: dependencies.approvePilotAccess,
@@ -21,10 +23,12 @@ vi.mock('../src/services/ai-training-evaluation-queue', () => ({
 }));
 vi.mock('@bunshin/database', () => ({
   prisma: {
-    groupMembership: { findFirst: async () => ({ id: 'membership', serviceRole: 'PARTICIPANT' }) },
-    programEnrollment: { findFirst: async () => ({ id: enrollmentId }) },
+    groupMembership: {
+      findFirst: () => Promise.resolve({ id: 'membership', serviceRole: 'PARTICIPANT' }),
+    },
+    programEnrollment: { findFirst: () => Promise.resolve({ id: enrollmentId }) },
     trainingMissionAnswer: {
-      findFirst: async () => ({ id: answerId, evaluationStatus: 'FAILED' }),
+      findFirst: () => Promise.resolve({ id: answerId, evaluationStatus: 'FAILED' }),
     },
   },
   trainingEnrollmentPeriodWhere: () => ({}),
