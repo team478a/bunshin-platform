@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -21,6 +22,7 @@ import {
 } from '../src/observed-catalogue';
 import { materialSignature } from '../src/material-signature';
 import { observedForm, observedFormGoal, observedFormMaterial } from '../src/observed-form';
+import { materialVideoTimeline, renderMaterialVideo } from '../src/material-video';
 
 describe.skipIf(process.env['BROWSER_WORKER_LIVE_TESTS'] !== '1')('local Chromium', () => {
   const limits = { timeoutMs: 30_000, maxSteps: 20 };
@@ -247,7 +249,7 @@ describe.skipIf(process.env['BROWSER_WORKER_LIVE_TESTS'] !== '1')('local Chromiu
     40_000,
   );
 
-  it('turns a verified mobile note capture into an illustrated lesson', async () => {
+  it('turns a verified mobile note capture into an illustrated lesson and MP4', async () => {
     const root = await mkdtemp(join(tmpdir(), 'bunshin-note-material-'));
     try {
       const plan = fixturePlan('mobile');
@@ -280,10 +282,45 @@ describe.skipIf(process.env['BROWSER_WORKER_LIVE_TESTS'] !== '1')('local Chromiu
           true,
         ),
       ).rejects.toMatchObject({ category: 'INVALID_PLAN' });
+      const timeline = materialVideoTimeline(material.steps);
+      expect(timeline.frames.some(({ image }) => image === material.steps[0]?.afterImage)).toBe(
+        true,
+      );
+      const video = await renderMaterialVideo(material.steps, AbortSignal.timeout(90_000));
+      expect(Buffer.from(video.mp4.subarray(4, 8)).toString('ascii')).toBe('ftyp');
+      expect(video.durationMs).toBe(timeline.durationMs);
+      for (const step of material.steps) expect(video.captions).toContain(step.instruction);
+      const file = join(root, 'lesson.mp4');
+      await writeFile(file, video.mp4);
+      const probe = JSON.parse(
+        execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-show_entries',
+            'stream=codec_name,width,height:format=duration',
+            '-of',
+            'json',
+            file,
+          ],
+          { encoding: 'utf8', windowsHide: true },
+        ),
+      ) as {
+        streams: { codec_name: string; width?: number; height?: number }[];
+        format: { duration: string };
+      };
+      expect(probe.streams).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ codec_name: 'h264', width: 720, height: 1280 }),
+          expect.objectContaining({ codec_name: 'mov_text' }),
+        ]),
+      );
+      expect(Number(probe.format.duration)).toBeCloseTo(video.durationMs / 1000, 1);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 40_000);
+  }, 120_000);
 
   it('discovers visible and enabled steps in order and replays the observed plan', async () => {
     const template = fixturePlan('mobile');
