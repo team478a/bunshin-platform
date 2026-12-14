@@ -17,6 +17,7 @@ import { LearningCandidateCard } from '../../../apps/web/app/s/[serviceSlug]/pro
 import { lessonWish, lessonCandidate } from './lesson-fixture';
 import {
   practiceFixture,
+  interactivePracticeFixture,
   supportedPracticeFixture,
   verifiedPracticeFixture,
 } from './practice-fixture';
@@ -148,7 +149,9 @@ createRoot(document.getElementById('root')!).render(
             ? verifiedPracticeFixture
             : new URLSearchParams(window.location.search).has('support')
               ? supportedPracticeFixture
-              : practiceFixture
+              : new URLSearchParams(window.location.search).has('interactive')
+                ? interactivePracticeFixture
+                : practiceFixture
           : null,
       }}
     />

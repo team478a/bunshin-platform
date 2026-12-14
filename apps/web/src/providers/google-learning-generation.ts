@@ -55,12 +55,17 @@ function toGoogleRequest(request: LearningAiRequest) {
       };
     });
   if (contents.length === 0) throw new Error('learning request unavailable');
+  const properties = format['schema']['properties'];
+  const interactiveLesson =
+    request.task === 'LESSON' && object(properties) && Object.hasOwn(properties, 'interaction');
   return {
     systemInstruction: { parts: system.map((text) => ({ text })) },
     contents,
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: format['schema'],
+      ...(interactiveLesson
+        ? { responseJsonSchema: format['schema'] }
+        : { responseSchema: format['schema'] }),
       maxOutputTokens:
         typeof body['max_output_tokens'] === 'number' ? body['max_output_tokens'] : undefined,
       candidateCount: 1,
@@ -138,12 +143,17 @@ export class GoogleLearningGenerationAdapter implements LearningAiGenerationPort
     } catch {
       value = null;
     }
+    const inputTokens = asToken(usage['promptTokenCount']);
+    const cachedInputTokens = asToken(usage['cachedContentTokenCount']) ?? 0;
     const measurement = {
       provider: 'google',
       model: typeof raw['modelVersion'] === 'string' ? raw['modelVersion'] : request.model,
-      inputTokens: asToken(usage['promptTokenCount']),
+      inputTokens,
       outputTokens: asToken(usage['candidatesTokenCount']),
-      cachedInputTokens: asToken(usage['cachedContentTokenCount']) ?? 0,
+      cachedInputTokens:
+        inputTokens === null || inputTokens > 2_147_483_647 || cachedInputTokens > inputTokens
+          ? null
+          : cachedInputTokens,
       latencyMs: Math.min(2_147_483_647, Date.now() - start),
       success: value !== null,
       errorCategory: value

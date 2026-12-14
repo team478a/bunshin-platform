@@ -135,6 +135,8 @@ export * from './personal-learning-revisions';
 export * from './personal-learning-request';
 export * from './personal-learning-text-operation';
 export * from './personal-learning-lesson-candidate';
+export * from './personal-learning-interactive-material';
+export * from './personal-learning-intent';
 export * from './personal-learning-practice';
 export * from './personal-learning-practice-support';
 export * from './personal-learning-conversation';

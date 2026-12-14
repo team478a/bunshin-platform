@@ -1,4 +1,12 @@
 import { ApplicationError } from '@bunshin/shared';
+import {
+  validateLearningIntentAnalysis,
+  type LearningIntentAnalysis,
+} from './personal-learning-intent';
+import {
+  validateLearningInteractiveMaterial,
+  type LearningInteractiveMaterial,
+} from './personal-learning-interactive-material';
 import type { PersonalLearningActor } from './personal-learning-persistence';
 import type { SavedPersonalLearningRequest } from './personal-learning-request';
 
@@ -25,6 +33,8 @@ export interface LearningLessonProposal {
   practice: string[];
   evidence: string[];
   criteria: string[];
+  intentAnalysis?: LearningIntentAnalysis;
+  interaction?: LearningInteractiveMaterial;
 }
 export interface SavedLearningLessonCandidate {
   id: string;
@@ -62,7 +72,12 @@ export function validateLearningLessonProposal(value: unknown): LearningLessonPr
     'evidence',
     'criteria',
   ];
-  if (Object.keys(v).length !== keys.length || keys.some((k) => !Object.hasOwn(v, k)))
+  const hasIntentAnalysis = Object.hasOwn(v, 'intentAnalysis');
+  const hasInteraction = Object.hasOwn(v, 'interaction');
+  if (
+    Object.keys(v).length !== keys.length + Number(hasIntentAnalysis) + Number(hasInteraction) ||
+    keys.some((k) => !Object.hasOwn(v, k))
+  )
     return fail();
   if (!['READY', 'NEEDS_CONTEXT', 'OUT_OF_SCOPE'].includes(String(v.status))) return fail();
   for (const key of ['reason', 'outcome', 'explanation', 'example']) {
@@ -95,7 +110,19 @@ export function validateLearningLessonProposal(value: unknown): LearningLessonPr
     return fail();
   if (v.status === 'NEEDS_CONTEXT' && !(v.questions as string[]).length) return fail();
   if (v.status === 'OUT_OF_SCOPE' && (v.questions as string[]).length) return fail();
-  return structuredClone(v) as unknown as LearningLessonProposal;
+  const proposal = structuredClone(v) as unknown as LearningLessonProposal;
+  if (hasIntentAnalysis)
+    proposal.intentAnalysis = validateLearningIntentAnalysis(v['intentAnalysis']);
+  if (hasInteraction) {
+    if (proposal.status !== 'READY') return fail();
+    const interaction = validateLearningInteractiveMaterial(v['interaction']);
+    if (
+      interaction.objective.normalize('NFKC').trim() !== proposal.outcome.normalize('NFKC').trim()
+    )
+      return fail();
+    proposal.interaction = interaction;
+  }
+  return proposal;
 }
 
 /** Read newer stored candidates in the legacy text view without accepting new provider fields. */

@@ -30,9 +30,10 @@ export async function resolvePersonalLearningOfferContext(actor: PersonalLearnin
       })
     : null;
   const offerPolicy = personalLearningOfferPolicy(program?.settings);
-  if (!program || !offerPolicy)
+  if (!enrollment || !program || !offerPolicy)
     throw new ApplicationError('NOT_FOUND', 'learning request unavailable');
   return {
+    serviceProgramId: enrollment.serviceProgramId,
     offerPolicy,
     extendedScope: personalLearningFeatureEnabled(program.settings, 'extendedScope'),
   } as const;
