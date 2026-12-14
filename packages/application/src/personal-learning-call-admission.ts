@@ -72,7 +72,8 @@ export function parsePersonalLearningCallAdmissionPolicy(
   return Object.freeze({ ...v, provider }) as PersonalLearningCallAdmissionPolicy;
 }
 
-export const MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS = 5_000_000;
+export const MANABERU_EVALUATION_MAX_COST_USD_MICROS = 5_000_000;
+const evaluationWindowMs = 86_400_000;
 
 export function readManaberuStagingEvaluation(
   environment: Readonly<Record<string, string | undefined>>,
@@ -91,12 +92,39 @@ export function readManaberuStagingEvaluation(
   } catch {
     // A partial deployment configuration cannot enable a paid evaluation.
   }
-  if (!policy || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 86_400_000)
+  if (!policy || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= evaluationWindowMs)
     throw new ApplicationError(
       'CONFIGURATION_ERROR',
       'staging evaluation authorization unavailable',
     );
   return { startedAt, policy };
+}
+
+export function readManaberuProductionEvaluation(
+  environment: Readonly<Record<string, string | undefined>>,
+  now: Date,
+  serviceProgramId: string,
+) {
+  if (environment['APP_ENV'] !== 'production' || environment['VERCEL_ENV'] !== 'production')
+    return null;
+  const target = environment['MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID'];
+  const start = environment['MANABERU_PRODUCTION_EVALUATION_STARTED_AT'];
+  if (target === undefined && start === undefined) return null;
+  if (
+    !target ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(target)
+  )
+    throw new ApplicationError('CONFIGURATION_ERROR', 'production evaluation program unavailable');
+  if (target.toLowerCase() !== serviceProgramId.toLowerCase()) return null;
+
+  const startedAt = new Date(start ?? '');
+  const elapsed = now.getTime() - startedAt.getTime();
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= evaluationWindowMs)
+    throw new ApplicationError(
+      'CONFIGURATION_ERROR',
+      'production evaluation authorization unavailable',
+    );
+  return { startedAt };
 }
 
 export type PersonalLearningCallCostReservation = Readonly<{

@@ -20,4 +20,6 @@
 
 承認された隔離評価では Preview の `APP_ENV=staging` で、評価開始時刻を当該デプロイの `MANABERU_STAGING_EVALUATION_STARTED_AT` に設定できる。既存の許可済み研修だけで構造化教材を有効化し、同じ研修の共有原価台帳に、評価開始時刻以降の予約累積500万USDマイクロ（5ドル）の上限を追加する。UTC日が変わっても累積を継続し、既存の日次上限が厳しければそちらを適用する。実行窓は24時間。生成や評価を同じ検証デプロイの予算経路に集約して記録する。
 
+本番の隔離評価では、Vercel Production の `MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID` に架空受講者専用の Service Program ID を指定し、`MANABERU_PRODUCTION_EVALUATION_STARTED_AT` に開始時刻を UTC の ISO 8601 形式で設定する。既存の `PERSONAL_LEARNING_LESSON_ADMISSION` に同じ研修、Provider、モデルを指定したうえで、既存の原価台帳を使う。対象研修では開始から24時間で予約累計5ドルを上限とし、既存の日次上限も適用する。開始前と終了後は、新しい AI 呼び出しの原価予約を拒否する。実証の前に、公開先が設定を反映したデプロイを指していることを確認する。
+
 実Provider別の実動作、用意していない職種の内容品質、スマートフォン実機、工程ごとの生成時間と原価は、承認済み検証環境で独立評価する。出力契約・計算・正答・復習時の場面変更を機械検証する。業務上の正確性と学習効果は、出力自身の説明だけでは認定しない。 [独立評価手順](https://github.com/team478a/lumiq-research/pull/163)
