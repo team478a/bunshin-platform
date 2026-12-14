@@ -8,6 +8,7 @@ import { requireSameOrigin } from '../auth/request-security';
 import { resolveMemberServiceContext } from '../services/public-service';
 import { requirePersonalLearningPilotForReservedProgram } from '../services/personal-learning-pilot-access';
 import { enqueueAiTrainingEvaluation } from '../services/ai-training-evaluation-queue';
+import { parseTrainingJson } from './ai-training-json';
 
 const uuid = z.string().uuid();
 const bodySchema = z.object({ idempotencyKey: uuid }).strict();
@@ -124,7 +125,7 @@ export async function evaluateAiTrainingAnswerResponse(
       throw new ApplicationError('VALIDATION_ERROR', 'application/json required');
     }
     const [, scope] = await Promise.all([
-      bodySchema.parseAsync(request.json()),
+      parseTrainingJson(request, bodySchema),
       resolveScopedAnswer(serviceSlug, rawEnrollmentId, rawAnswerId),
     ]);
     if (scope.answer.evaluationStatus === 'READY') {
