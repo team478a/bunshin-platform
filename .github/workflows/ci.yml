@@ -56,6 +56,9 @@ jobs:
           BROWSER_WORKER_LIVE_TESTS: '1'
         run: |
           bash .github/scripts/prepare-browser-worker-ci.sh
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get install -y ffmpeg
+          fi
           pnpm --filter @bunshin/browser-worker exec vitest run test/chromium.test.ts
       - name: Run learning UI tests and production build
         env:
