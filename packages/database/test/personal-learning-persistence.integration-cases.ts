@@ -369,6 +369,51 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           expect(printable?.material?.steps.map((step) => step.instruction)).toEqual(
             state?.material?.steps.map((step) => step.instruction),
           );
+          if (!printable?.material) throw new Error('Printable material missing');
+          const pdfImages = await Promise.all(
+            printable.printImages.map(async (step) => {
+              const read = async (variant: 'before' | 'after' | 'detail') => {
+                if (!step[variant]) return null;
+                const bytes = await materials.readImage(f.actor, materialId, step.ordinal, variant);
+                if (!bytes) throw new Error('Printable image missing');
+                return Buffer.from(bytes).toString('base64');
+              };
+              return {
+                ordinal: step.ordinal,
+                before: await read('before'),
+                after: await read('after'),
+                detail: await read('detail'),
+              };
+            }),
+          );
+          await writeFile(
+            join(root, 'pdf-input.json'),
+            JSON.stringify({ material: printable.material, images: pdfImages }),
+          );
+          const webRoot = fileURLToPath(new URL('../../../apps/web/', import.meta.url));
+          await promisify(execFile)(
+            process.execPath,
+            ['node_modules/vitest/vitest.mjs', 'run', 'test/browser-material-pdf-fixture.test.ts'],
+            {
+              cwd: webRoot,
+              timeout: 90000,
+              env: { ...environment, BUNSHIN_PDF_FIXTURE_ROOT: root },
+            },
+          );
+          await promisify(execFile)(
+            process.execPath,
+            ['node_modules/tsx/dist/cli.mjs', 'test/render-captured-pdf-fixture.ts', root],
+            {
+              cwd: workerRoot,
+              timeout: 90000,
+              env: environment,
+            },
+          );
+          for (const format of ['guide', 'quick', 'compare', 'practice']) {
+            expect(
+              (await readFile(join(root, `pdf-${format}.pdf`))).subarray(0, 5).toString(),
+            ).toBe('%PDF-');
+          }
           const videos = new PrismaBrowserMaterialVideos(client);
           await videos.enqueueVideo({ kind: 'learner', learner: f.actor }, materialId);
           const videoWorker = randomUUID();

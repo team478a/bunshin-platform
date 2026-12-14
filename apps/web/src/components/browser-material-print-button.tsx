@@ -11,7 +11,7 @@ export function BrowserMaterialPrintButton() {
     setPending(true);
     try {
       const images = document.querySelectorAll<HTMLImageElement>('#browser-material-print img');
-      await Promise.all(Array.from(images, (image) => image.decode()));
+      await Promise.all([...Array.from(images, (image) => image.decode()), document.fonts.ready]);
       window.print();
     } catch {
       setFailed(true);
