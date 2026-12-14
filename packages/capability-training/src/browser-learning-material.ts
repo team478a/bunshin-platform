@@ -62,7 +62,7 @@ export function learningOperationMaterialDecision(request: {
     return {
       kind: 'official-reference' as const,
       reason: 'external-operation-unverified' as const,
-      url: 'https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq',
+      url: 'https://help.openai.com/ja-jp/articles/12677804-what-is-chatgpt-faq',
     };
   }
   return { kind: 'text' as const, reason: 'no-matching-verified-operation' as const };

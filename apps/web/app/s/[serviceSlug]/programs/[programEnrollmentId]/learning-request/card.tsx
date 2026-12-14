@@ -362,10 +362,10 @@ export function PersonalLearningRequestCard({
           </a>
         </section>
       )}
-      {browserMaterialHref && operationMaterial?.kind === 'official-reference' && (
+      {(dynamicMode || browserMaterialHref) && operationMaterial?.kind === 'official-reference' && (
         <section className="service-entry__card" aria-label="公式の操作案内">
           <h2>ChatGPTの使い方を確認する</h2>
-          <p>操作画面は確認できていないため、OpenAIの公式案内をご覧ください（英語）。</p>
+          <p>操作画面は確認できていないため、OpenAIの日本語の公式案内をご覧ください。</p>
           <a className="button button--secondary" href={operationMaterial.url}>
             公式案内を開く
           </a>

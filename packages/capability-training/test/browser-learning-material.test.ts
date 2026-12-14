@@ -15,7 +15,7 @@ describe('browser learning materials', () => {
     expect(result).toEqual({
       kind: 'official-reference',
       reason: 'external-operation-unverified',
-      url: 'https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq',
+      url: 'https://help.openai.com/ja-jp/articles/12677804-what-is-chatgpt-faq',
     });
     expect(
       learningOperationMaterialDecision({ originalText: 'Canvaの操作', deviceType: 'PC' }).kind,
