@@ -55,12 +55,17 @@ function toGoogleRequest(request: LearningAiRequest) {
       };
     });
   if (contents.length === 0) throw new Error('learning request unavailable');
+  const properties = format['schema']['properties'];
+  const interactiveLesson =
+    request.task === 'LESSON' && object(properties) && Object.hasOwn(properties, 'interaction');
   return {
     systemInstruction: { parts: system.map((text) => ({ text })) },
     contents,
     generationConfig: {
       responseMimeType: 'application/json',
-      responseJsonSchema: format['schema'],
+      ...(interactiveLesson
+        ? { responseJsonSchema: format['schema'] }
+        : { responseSchema: format['schema'] }),
       maxOutputTokens:
         typeof body['max_output_tokens'] === 'number' ? body['max_output_tokens'] : undefined,
       candidateCount: 1,

@@ -72,6 +72,7 @@ describe('Google learning evaluation adapter', () => {
       contents: [{ role: 'user', parts: [{ text: 'Fictional learning request.' }] }],
       generationConfig: {
         responseMimeType: 'application/json',
+        responseSchema: expect.any(Object),
         maxOutputTokens: 400,
         candidateCount: 1,
       },
