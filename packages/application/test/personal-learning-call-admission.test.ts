@@ -3,6 +3,7 @@ import {
   parsePersonalLearningCallAdmissionPolicy,
   reservePersonalLearningCallCost,
   readManaberuStagingEvaluation,
+  readManaberuProductionEvaluation,
 } from '../src/personal-learning-call-admission';
 const policy = {
   workspaceId: '00000000-0000-4000-8000-000000000001',
@@ -70,6 +71,35 @@ describe('Pilot admission policy', () => {
     expect(() =>
       readManaberuStagingEvaluation(environment, new Date('2026-12-11T23:45:00Z')),
     ).toThrow('staging evaluation authorization unavailable');
+  });
+  it('limits the production evaluation to the designated program for 24 hours across UTC midnight', () => {
+    const start = '2026-12-10T23:45:00Z';
+    const during = new Date('2026-12-11T00:15:00Z');
+    const expired = new Date('2026-12-11T23:45:00Z');
+    const program = policy.serviceProgramId;
+    const environment = {
+      APP_ENV: 'production',
+      VERCEL_ENV: 'production',
+      MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID: program,
+      MANABERU_PRODUCTION_EVALUATION_STARTED_AT: start,
+    };
+    expect(readManaberuProductionEvaluation(environment, during, program)).toEqual({
+      startedAt: new Date(start),
+    });
+    expect(readManaberuProductionEvaluation(environment, expired, policy.groupId)).toBeNull();
+    expect(
+      readManaberuProductionEvaluation({ ...environment, VERCEL_ENV: 'preview' }, during, program),
+    ).toBeNull();
+    expect(() => readManaberuProductionEvaluation(environment, expired, program)).toThrow(
+      'production evaluation authorization unavailable',
+    );
+    expect(() =>
+      readManaberuProductionEvaluation(
+        { ...environment, MANABERU_PRODUCTION_EVALUATION_STARTED_AT: undefined },
+        during,
+        program,
+      ),
+    ).toThrow('production evaluation authorization unavailable');
   });
   it('reserves the conservative request ceiling with the current exact price', () => {
     expect(

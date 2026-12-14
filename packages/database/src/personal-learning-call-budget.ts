@@ -2,7 +2,8 @@ import type { Prisma } from '@prisma/client';
 import {
   reservePersonalLearningCallCost,
   readManaberuStagingEvaluation,
-  MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS,
+  readManaberuProductionEvaluation,
+  MANABERU_EVALUATION_MAX_COST_USD_MICROS,
   type AiTokenPricing,
   type PersonalLearningCallAdmissionPolicy,
 } from '@bunshin/application';
@@ -47,14 +48,21 @@ export async function reserveLearningProgramBudget(
       BigInt(policy.dailyCostLimitUsdMicros)
   )
     throw new ApplicationError('FORBIDDEN', 'learning call limit reached');
-  const evaluation = readManaberuStagingEvaluation(process.env, occurredAt);
-  if (
-    evaluation &&
-    evaluation.policy.workspaceId === where.workspaceId &&
-    evaluation.policy.groupId === where.groupId &&
-    evaluation.policy.serviceProgramId === where.serviceProgramId
-  ) {
-    const run = { ...where, admittedAt: { gte: evaluation.startedAt } };
+  const production = readManaberuProductionEvaluation(
+    process.env,
+    occurredAt,
+    where.serviceProgramId,
+  );
+  const staging = readManaberuStagingEvaluation(process.env, occurredAt);
+  const stagingStartedAt =
+    staging?.policy.workspaceId === where.workspaceId &&
+    staging.policy.groupId === where.groupId &&
+    staging.policy.serviceProgramId === where.serviceProgramId
+      ? staging.startedAt
+      : undefined;
+  const evaluationStartedAt = production?.startedAt ?? stagingStartedAt;
+  if (evaluationStartedAt) {
+    const run = { ...where, admittedAt: { gte: evaluationStartedAt } };
     const [runUnknown, runTotal] = await Promise.all([
       tx.personalLearningCallAdmission.count({ where: { ...run, reservedCostUsdMicros: null } }),
       tx.personalLearningCallAdmission.aggregate({
@@ -65,9 +73,12 @@ export async function reserveLearningProgramBudget(
     if (
       runUnknown > 0 ||
       (runTotal._sum.reservedCostUsdMicros ?? 0n) + BigInt(reservation.reservedCostUsdMicros) >
-        BigInt(MANABERU_STAGING_EVALUATION_MAX_COST_USD_MICROS)
+        BigInt(MANABERU_EVALUATION_MAX_COST_USD_MICROS)
     )
-      throw new ApplicationError('FORBIDDEN', 'staging evaluation budget reached');
+      throw new ApplicationError(
+        'FORBIDDEN',
+        production ? 'production evaluation budget reached' : 'staging evaluation budget reached',
+      );
   }
   return reservation;
 }
