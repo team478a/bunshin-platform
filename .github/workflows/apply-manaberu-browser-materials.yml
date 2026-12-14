@@ -1,0 +1,95 @@
+name: Apply Manaberu browser materials migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type APPLY_MANABERU_BROWSER_MATERIALS_TO_vtkzinaudznwbsjoyszk
+        required: true
+        type: string
+      project_ref:
+        description: Approved Supabase project reference
+        required: true
+        type: string
+      mode:
+        description: Preview first; apply only after checking the preview
+        required: true
+        type: choice
+        default: preview
+        options: [preview, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-migration-apply
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Verify the approved target
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          PROJECT_REF: ${{ inputs.project_ref }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = "APPLY_MANABERU_BROWSER_MATERIALS_TO_vtkzinaudznwbsjoyszk"
+          test "$PROJECT_REF" = "vtkzinaudznwbsjoyszk"
+
+      - uses: actions/checkout@v5
+        with:
+          path: control
+      - name: Check out the exact production release
+        uses: actions/checkout@v5
+        with:
+          ref: f17830759a68d0af79a8b4ddd274f2f41fffb323
+          path: release
+      - name: Require unchanged production branch
+        working-directory: release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f17830759a68d0af79a8b4ddd274f2f41fffb323
+          test "$(git ls-remote origin refs/heads/production | cut -f1)" = f17830759a68d0af79a8b4ddd274f2f41fffb323
+          cp ../control/packages/database/scripts/apply-browser-materials-release.mjs packages/database/scripts/
+          cp ../control/packages/database/scripts/test-browser-materials-release.mjs packages/database/scripts/
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.10.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: release/pnpm-lock.yaml
+      - name: Install locked dependencies
+        working-directory: release
+        run: pnpm install --frozen-lockfile
+      - name: Install native PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - name: Verify release safeguards
+        working-directory: release
+        run: node --test packages/database/scripts/test-browser-materials-release.mjs
+      - name: Preview or apply the approved migration set
+        working-directory: release
+        env:
+          VERCEL_ENV: production
+          MIGRATION_APPLY_EXPECTED_PROJECT_REF: ${{ inputs.project_ref }}
+          MIGRATION_APPLY_CONFIRMATION: ${{ inputs.confirmation }}
+          MIGRATION_APPLY_MODE: ${{ inputs.mode }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          SUPABASE_SESSION_POOLER_HOST: ${{ vars.SUPABASE_SESSION_POOLER_HOST || secrets.SUPABASE_SESSION_POOLER_HOST }}
+        run: |
+          set -euo pipefail
+          node packages/database/scripts/apply-browser-materials-release.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify complete schema readiness after apply
+        if: inputs.mode == 'apply'
+        working-directory: release
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: pnpm db:assert-ready | tee -a "$GITHUB_STEP_SUMMARY"
