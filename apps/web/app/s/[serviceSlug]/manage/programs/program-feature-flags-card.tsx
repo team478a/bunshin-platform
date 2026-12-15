@@ -62,8 +62,8 @@ const featureRows: { key: keyof Features; label: string; description: string }[]
   },
   {
     key: 'browserMaterials',
-    label: '操作教材（開発環境）',
-    description: '操作練習ページから取得した画像を使った教材を受講者に案内します。',
+    label: '画像付き操作教材',
+    description: '操作を確認済みの画像付き教材を、対象受講者の学習画面に表示します。',
   },
   {
     key: 'toolUpdates',

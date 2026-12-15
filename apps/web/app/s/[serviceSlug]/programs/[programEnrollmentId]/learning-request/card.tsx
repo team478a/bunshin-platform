@@ -25,6 +25,7 @@ export function PersonalLearningRequestCard({
   simpleStart = false,
   firstTopicEndpoint,
   browserMaterialHref,
+  verifiedOperationMaterials = false,
   endpoint,
   initial,
   candidateEndpoint,
@@ -39,6 +40,7 @@ export function PersonalLearningRequestCard({
   simpleStart?: boolean;
   firstTopicEndpoint?: string;
   browserMaterialHref?: string | undefined;
+  verifiedOperationMaterials?: boolean;
   endpoint: string;
   initial: SavedPersonalLearningRequest | null;
   candidateEndpoint?: string;
@@ -342,7 +344,7 @@ export function PersonalLearningRequestCard({
           <a href={topicUrl(browserMaterialHref)}>画像付き操作教材を確認する</a>
         </section>
       )}
-      {browserMaterialHref && operationMaterial?.kind === 'illustrated-reference' && (
+      {verifiedOperationMaterials && operationMaterial?.kind === 'illustrated-reference' && (
         <SheetsFreezeFirstRowMaterial sourceUrl={operationMaterial.url} />
       )}
       {dynamicMode && operationMaterial?.kind === 'official-reference' && (

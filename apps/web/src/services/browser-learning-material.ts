@@ -15,13 +15,16 @@ export function browserLearningDevelopment() {
   return getServerEnvironment().APP_ENV === 'development';
 }
 
-export function browserLearningProgram(settings: unknown, enrollmentId: string) {
+export function allowsVerifiedOperationMaterials(settings: unknown, enrollmentId: string) {
   return (
-    browserLearningDevelopment() &&
     personalLearningDynamicProgramAllows(settings, enrollmentId) &&
     personalLearningFeatureEnabled(settings, 'browserMaterials') &&
     personalLearningOfferPolicy(settings) === 'AI_SKILL_V1'
   );
+}
+
+export function browserLearningProgram(settings: unknown, enrollmentId: string) {
+  return browserLearningDevelopment() && allowsVerifiedOperationMaterials(settings, enrollmentId);
 }
 
 export function learningMaterialPath(slug: string, enrollment: string, topic?: string) {
