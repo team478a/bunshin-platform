@@ -2505,6 +2505,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           'MANABERU_STAGING_EVALUATION_STARTED_AT',
           'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
           'MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID',
+          'MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID',
           'PERSONAL_LEARNING_LESSON_ADMISSION',
         ] as const;
         const previous = keys.map((key) => [key, process.env[key]] as const);
@@ -2519,6 +2520,8 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
             process.env['MANABERU_STAGING_EVALUATION_STARTED_AT'];
           process.env['MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID'] =
             operation.policy.serviceProgramId;
+          process.env['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID'] =
+            operation.actor.scope.programEnrollmentId;
           const first = await f.repo.admit(operation);
           await f.repo.record({
             operation,
