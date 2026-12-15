@@ -391,7 +391,7 @@ test('Manaberu submits a corrected quiz choice with the same practice text', asy
   browser,
   screen,
 }) => {
-  const calls: Record<string, unknown>[] = [];
+  const calls: (Record<string, unknown> & { quizOptionId: string })[] = [];
   const content = '営業時間表には開店10時と書いてありました';
   await browser.route('**/api/synthetic/simple-practice', async (route) => {
     const body = JSON.parse(route.request.postData ?? '{}') as Record<string, unknown>;
@@ -401,7 +401,8 @@ test('Manaberu submits a corrected quiz choice with the same practice text', asy
       });
       return;
     }
-    calls.push(body);
+    if (typeof body.quizOptionId !== 'string') throw new Error('Quiz selection was not submitted');
+    calls.push({ ...body, quizOptionId: body.quizOptionId });
     await route.fulfill({
       json: {
         data: {
