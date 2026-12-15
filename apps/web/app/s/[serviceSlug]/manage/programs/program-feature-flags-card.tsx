@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { MANABERU_SERVICE_SLUG } from '../../../../../src/services/service-auth-brand';
 
 type Features = {
   conversation: boolean;
@@ -107,6 +108,14 @@ export function ProgramFeatureFlagsCard({
     selected.configurationValid &&
     selected.learningFeatures !== null &&
     selected.learningMode !== null;
+  const canEditMaterials =
+    serviceSlug === MANABERU_SERVICE_SLUG &&
+    selected?.status === 'ACTIVE' &&
+    selected.enabled &&
+    selected.configurationValid &&
+    selected.learningMode === 'DYNAMIC_V1' &&
+    selected.learningOfferPolicy === 'AI_SKILL_V1';
+  const canSave = canEdit || canEditMaterials;
   const changed =
     !!selected &&
     (learningMode !== selected.learningMode ||
@@ -160,7 +169,7 @@ export function ProgramFeatureFlagsCard({
   async function save() {
     if (
       !selected ||
-      !canEdit ||
+      !canSave ||
       (!changed && !policyChanged) ||
       !confirmed ||
       !evidenceValid ||
@@ -277,8 +286,8 @@ export function ProgramFeatureFlagsCard({
               {!selected.configurationValid && (
                 <p role="alert">設定形式を確認できないため、このProgramは変更できません。</p>
               )}
-              <fieldset className="stack" disabled={!canEdit || busy}>
-                <legend>機能スイッチ（下書き・停止中のみ変更可能）</legend>
+              <fieldset className="stack" disabled={!canSave || busy}>
+                <legend>機能スイッチ</legend>
                 <p className="program-feature-flags__hint">
                   スイッチを変更しただけでは反映されません。内容を確認し、下の保存ボタンを押してください。
                 </p>
@@ -287,6 +296,7 @@ export function ProgramFeatureFlagsCard({
                   <select
                     className="program-feature-flags__control"
                     value={learningMode}
+                    disabled={!canEdit}
                     onChange={(event) => setLearningMode(event.target.value as LearningMode)}
                   >
                     <option value="FIXED_DEFINITIONS_V1">固定Definition方式</option>
@@ -316,7 +326,7 @@ export function ProgramFeatureFlagsCard({
                       role="switch"
                       checked={features[key] ?? false}
                       disabled={
-                        !canEdit ||
+                        (!canEdit && !(key === 'browserMaterials' && canEditMaterials)) ||
                         busy ||
                         (key === 'multiTopic' &&
                           offerPolicy === 'SIDE_HUSTLE_V1' &&
@@ -349,7 +359,11 @@ export function ProgramFeatureFlagsCard({
                 <p className="program-feature-flags__hint">受講者がいるため変更できません</p>
               )}
               {!canEdit && selected.configurationValid && (
-                <p>設定の変更には、対象Programを下書きまたは停止状態にしてください。</p>
+                <p>
+                  {canEditMaterials
+                    ? '稼働中は画像付き操作教材のみ変更できます。'
+                    : '設定の変更には、対象Programを下書きまたは停止状態にしてください。'}
+                </p>
               )}
               <label className="program-feature-flags__field">
                 設定変更のレビュー記録ID（本文や秘密情報は入力しない）
@@ -380,7 +394,7 @@ export function ProgramFeatureFlagsCard({
                 className="program-feature-flags__button program-feature-flags__button--primary"
                 type="button"
                 disabled={
-                  !canEdit || (!changed && !policyChanged) || !confirmed || !evidenceValid || busy
+                  !canSave || (!changed && !policyChanged) || !confirmed || !evidenceValid || busy
                 }
                 onClick={() => void save()}
               >
