@@ -47,20 +47,36 @@ async function requirePilot(tx: Tx, input: PersonalLearningActor, allowDynamic =
 export class PrismaPersonalLearningPilotRepository extends PrismaPersonalLearningPersistenceRepository {
   protected allowDynamicLearning = false;
   authorizeAccess(input: PersonalLearningActor, requireSeat = false) {
-    return this.authorized(input, false, async (tx) => {
-      await requirePersonalLearningPilotSeat(tx, input.scope, requireSeat);
-      return true;
-    });
+    // Access checks also run during evaluation polling. Avoid creating a new enrollment
+    // row version that can abort the worker's Serializable admission transaction.
+    return this.authorized(
+      input,
+      false,
+      async (tx) => {
+        await requirePersonalLearningPilotSeat(tx, input.scope, requireSeat);
+        return true;
+      },
+      false,
+      false,
+    );
   }
   protected override authorized<T>(
     input: PersonalLearningActor,
-    write: boolean,
+    requireActiveEnrollment: boolean,
     work: (tx: Tx, now: Date) => Promise<T>,
+    allowUnscopedMultiTopic = false,
+    lockEnrollment = true,
   ) {
-    return super.authorized(input, write, async (tx, now) => {
-      await requirePilot(tx, input, this.allowDynamicLearning);
-      return work(tx, now);
-    });
+    return super.authorized(
+      input,
+      requireActiveEnrollment,
+      async (tx, now) => {
+        await requirePilot(tx, input, this.allowDynamicLearning);
+        return work(tx, now);
+      },
+      allowUnscopedMultiTopic,
+      lockEnrollment,
+    );
   }
   consult(
     input: PersonalLearningActor & {

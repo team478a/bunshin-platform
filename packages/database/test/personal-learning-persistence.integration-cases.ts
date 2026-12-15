@@ -19,6 +19,7 @@ import {
   pilotParticipantHash,
 } from '../src/personal-learning-pilot-seat';
 import { PrismaTrainingPersonalDataExportRepository } from '../src/training-personal-data-export';
+import { lockTrainingEnrollmentData } from '../src/training-data-lock';
 import {
   PERSONAL_LEARNING_PLAN_CONTRACT_VERSION,
   type PersonalLearningPlan,
@@ -4927,6 +4928,45 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         }),
       ).rejects.toThrow();
     }, 30000);
+    it('checks pilot access while the evaluation writer holds the enrollment lock', async () => {
+      const f = await capFixture();
+      const participant = await f.participant();
+      await f.admit(participant.e.id, 1);
+      const program = await client.serviceProgram.findUniqueOrThrow({
+        where: { id: f.authority.serviceProgramId },
+      });
+      const settings = program.settings as Prisma.InputJsonObject & {
+        personalLearningPilot: Prisma.InputJsonObject;
+      };
+      await client.serviceProgram.update({
+        where: { id: program.id },
+        data: {
+          status: 'ACTIVE',
+          settings: {
+            ...settings,
+            personalLearningPilot: { ...settings.personalLearningPilot, enabled: true },
+          },
+        },
+      });
+      const actor = {
+        scope: {
+          ...f.scope,
+          programEnrollmentId: participant.e.id,
+          groupMembershipId: participant.m.id,
+          userId: participant.u.id,
+        },
+        actorUserId: participant.u.id,
+      };
+      await client.$transaction(
+        async (tx) => {
+          await lockTrainingEnrollmentData(tx, { ...actor.scope, actorUserId: actor.actorUserId });
+          await expect(
+            new PrismaPersonalLearningPilotRepository(client).authorizeAccess(actor, true),
+          ).resolves.toBe(true);
+        },
+        { timeout: 5000 },
+      );
+    });
     it('P1-H revoked seat remains consumed and UI/Router/Assessment/Provider authorization rejects it', async () => {
       const f = await capFixture();
       const p = await f.participant();
