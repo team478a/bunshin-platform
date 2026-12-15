@@ -109,6 +109,40 @@ describe('invalid offer policy consent boundaries', () => {
     expect(trainingPage).not.toContain('?? AI_TRAINING_AI_CONSENT_TEXT');
   });
 
+  it('checks enrollment, seat and current consent on the caller transaction', async () => {
+    const tx = {
+      programEnrollment: {
+        findFirst: vi.fn().mockResolvedValue({
+          serviceProgramId: 'program',
+          groupMembershipId: 'membership',
+        }),
+      },
+      groupMembership: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'membership', serviceRole: 'PARTICIPANT' }),
+      },
+      serviceProgram: {
+        findFirst: vi.fn().mockResolvedValue({
+          settings: { ...invalidSettings, learningOfferPolicy: 'AI_SKILL_V1' },
+        }),
+      },
+      personalLearningPilotSeat: {
+        findFirst: vi.fn().mockResolvedValue({ kind: 'INTERNAL', cohort: 'INTERNAL' }),
+      },
+      aiTrainingUsageConsent: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+    const input = { workspaceId: 'workspace', groupId: 'group', enrollmentId, userId: 'user' };
+    const consentClient = tx as unknown as NonNullable<
+      Parameters<typeof requireAiTrainingUsageConsent>[1]
+    >;
+    await expect(requireAiTrainingUsageConsent(input, consentClient)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    expect(tx.aiTrainingUsageConsent.findFirst).toHaveBeenCalledOnce();
+    expect(f.enrollment).not.toHaveBeenCalled();
+    tx.aiTrainingUsageConsent.findFirst.mockResolvedValue({ id: 'consent' });
+    await expect(requireAiTrainingUsageConsent(input, consentClient)).resolves.toBeUndefined();
+  });
+
   it('does not project a SUSPENDED Program as ready to start', async () => {
     f.programMany.mockResolvedValue([
       {

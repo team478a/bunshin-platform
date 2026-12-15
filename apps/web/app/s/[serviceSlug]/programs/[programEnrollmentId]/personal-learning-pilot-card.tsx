@@ -295,6 +295,22 @@ export function PersonalLearningPilotCard({
     setUsefulResult(false);
     await reload();
   }
+  async function requestEvaluation(savedAnswerId: string) {
+    const result = await api<{ status: string; evaluation?: TrainingEvaluation }>(
+      `${base}/answers/${savedAnswerId}/evaluate`,
+      { idempotencyKey: key(`evaluate_${savedAnswerId}`) },
+    );
+    if (result.status === 'READY' && result.evaluation)
+      setEvaluationView({
+        identity: `${base}/${action?.id}/${savedAnswerId}`,
+        result: { status: 'READY', evaluation: result.evaluation },
+        waiting: false,
+        failedRead: false,
+      });
+    await reload();
+    setEvaluationRefresh((value) => value + 1);
+  }
+
   async function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     await run(async () => {
@@ -313,19 +329,7 @@ export function PersonalLearningPilotCard({
         });
         answerId = result.answer.id;
       }
-      const result = await api<{ status: string; evaluation?: TrainingEvaluation }>(
-        `${base}/answers/${answerId}/evaluate`,
-        { idempotencyKey: key(`evaluate_${answerId}`) },
-      );
-      if (result.status === 'READY' && result.evaluation)
-        setEvaluationView({
-          identity: `${base}/${action.id}/${answerId}`,
-          result: { status: 'READY', evaluation: result.evaluation },
-          waiting: false,
-          failedRead: false,
-        });
-      await reload();
-      setEvaluationRefresh((value) => value + 1);
+      await requestEvaluation(answerId);
     });
   }
   async function interaction(interactionType: TrainingInteractionType) {
@@ -373,6 +377,20 @@ export function PersonalLearningPilotCard({
                 ? '評価を続けています。評価状況を確認するか、後でこの画面に戻ってください。'
                 : '回答の評価を確認しています。画面を閉じても、戻ると結果を確認できます。'}
         </p>
+      ) : null}
+      {answerId &&
+      !evaluation &&
+      !planCompleted &&
+      observed?.waiting &&
+      observed.result?.status === 'PENDING' ? (
+        <button
+          type="button"
+          className="button button--secondary button--full"
+          disabled={busy}
+          onClick={() => void run(() => requestEvaluation(answerId))}
+        >
+          保存済みの回答の評価を再開する
+        </button>
       ) : null}
       {!snapshot ? (
         <button
