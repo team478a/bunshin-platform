@@ -9,6 +9,7 @@ import type {
 import type {
   LearningConsultationAnswer,
   LearningConsultationResult,
+  LearningDefinitionReference,
   PersonalLearningState,
   LearningRouterResult,
 } from '@bunshin/application';
@@ -52,7 +53,13 @@ export type PersonalLearningPilotSnapshot = {
   learningFocus?: PersonalLearningFocus | null;
   practice?: GuidedPracticeView;
   state: PersonalLearningState;
-  assignment: (TrainingAction & { definitionKey: string | null; planCompleted?: boolean }) | null;
+  assignment:
+    | (TrainingAction & {
+        definitionKey: string | null;
+        definitionReference?: LearningDefinitionReference | null;
+        planCompleted?: boolean;
+      })
+    | null;
   readiness: { profileReady: boolean; approvalReady: boolean };
   lineMenu?: { available: boolean; linked: boolean; needsRefresh: boolean };
 };
@@ -159,6 +166,14 @@ export function PersonalLearningPilotCard({
   const goal = snapshot?.state.goals.find((row) => row.reference.reference.status === 'ACTIVE');
   const action = snapshot?.assignment;
   const planCompleted = router?.status === 'PLAN_COMPLETED' || action?.planCompleted === true;
+  const finalDefinition = current?.plan.steps.at(-1)?.definition;
+  const assignmentDefinition = action?.definitionReference;
+  const isFinalAssignment =
+    current?.plan.status === 'CONFIRMED' &&
+    finalDefinition !== undefined &&
+    finalDefinition.packageKey === assignmentDefinition?.packageKey &&
+    finalDefinition.definitionKey === assignmentDefinition.definitionKey &&
+    finalDefinition.version === assignmentDefinition.version;
   const answerId = action?.submission?.answerId;
   const evaluationIdentity =
     answerId && !planCompleted ? `${base}/${action?.id}/${answerId}` : null;
@@ -786,6 +801,7 @@ export function PersonalLearningPilotCard({
           />
           <AiTrainingEvaluationCard
             pilot
+            completesPlan={isFinalAssignment}
             serviceSlug={serviceSlug}
             state={state}
             evaluation={evaluation}

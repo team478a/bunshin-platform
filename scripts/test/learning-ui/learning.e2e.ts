@@ -130,6 +130,7 @@ async function mockLearning(
     pending?: boolean;
     completed?: boolean;
     review?: boolean;
+    lastStep?: boolean;
     snapshotConflictsWhilePending?: boolean;
   } = {},
 ) {
@@ -143,6 +144,14 @@ async function mockLearning(
     value.practice = { ...value.practice!, started: true, supportLevel: 'GUIDED' };
   }
   if (options.completed) value.assignment!.planCompleted = true;
+  if (options.lastStep) {
+    const finalDefinition = value.state.plans[0]!.plan.steps.at(-1)!.definition;
+    value.assignment = {
+      ...value.assignment!,
+      definitionKey: finalDefinition.definitionKey,
+      definitionReference: finalDefinition,
+    };
+  }
   await browser.route('**/api/services/**', async (route) => {
     if (options.denied) {
       await route.fulfill({ status: 403, json: { error: { code: 'FORBIDDEN' } } });
@@ -205,6 +214,11 @@ async function mockLearning(
       data = { saved: true };
     } else if (method === 'POST' && body?.operation === 'NEXT') {
       counts.next += 1;
+      if (options.lastStep) {
+        value.assignment!.planCompleted = true;
+        await route.fulfill({ json: { data: { result: { status: 'PLAN_COMPLETED' } } } });
+        return;
+      }
       value.assignment = {
         ...value.assignment!,
         id: 'assignment-2',
@@ -386,14 +400,24 @@ test('completed Plan does not restore an old result with another next button', a
   expect(counts.next).toBe(0);
 });
 
-test('REVIEW provides a retry path but cannot claim practice completion', async ({
-  app,
-  screen,
-  browser,
-}) => {
-  await mockLearning(browser, { restored: true, review: true });
+test('a pass on the final assignment offers plan completion', async ({ app, screen, browser }) => {
+  const counts = await mockLearning(browser, { restored: true, lastStep: true });
+  await app.open('/');
+  await expect(
+    screen.getByText('最終課題に合格しました。学習プランを完了しましょう。'),
+  ).toBeVisible();
+  await expect(screen.getByText(evaluation.nextRecommendation, { exact: true })).toBeHidden();
+  await expect(screen.getByRole('button', '次の課題を見る')).toBeHidden();
+  await screen.getByRole('button', '学習プランを完了する').tap();
+  await expect(screen.getByText(/今回の学習プランを完了しました/)).toBeVisible();
+  expect(counts.next).toBe(1);
+});
+
+test('REVIEW on the final assignment keeps the retry path', async ({ app, screen, browser }) => {
+  await mockLearning(browser, { restored: true, review: true, lastStep: true });
   await app.open('/');
   await expect(screen.getByRole('heading', 'もう一度、短く復習しましょう')).toBeVisible();
   await expect(screen.getByRole('button', '復習してもう一度回答する')).toBeVisible();
+  await expect(screen.getByRole('button', '学習プランを完了する')).toBeHidden();
   await expect(screen.getByRole('button', '本人の実践完了を記録する')).toBeHidden();
 });
