@@ -247,15 +247,17 @@ describe('personal learning evidence review', () => {
       apiKey: 'test',
       modelCapabilities: ['STRUCTURED_OUTPUT'],
       body: requestBody,
-      fetch: async () =>
-        response({
-          matched: [
-            { criterionIndex: 0, state: 'SEEN_IN_TEXT', evidence: content },
-            { criterionIndex: 1, state: 'SEEN_IN_QUIZ', evidence: '先の回答を踏まえて聞く' },
-          ],
-          feedback: '追加質問の内容を確認しました。',
-          nextAction: '確認問題を見直しましょう。',
-        }),
+      fetch: () =>
+        Promise.resolve(
+          response({
+            matched: [
+              { criterionIndex: 0, state: 'SEEN_IN_TEXT', evidence: content },
+              { criterionIndex: 1, state: 'SEEN_IN_QUIZ', evidence: '先の回答を踏まえて聞く' },
+            ],
+            feedback: '追加質問の内容を確認しました。',
+            nextAction: '確認問題を見直しましょう。',
+          }),
+        ),
     });
     expect(result.value).toMatchObject({
       state: choice?.correct ? 'CURRENT_STEP_EVIDENCE' : 'FOLLOW_UP',
