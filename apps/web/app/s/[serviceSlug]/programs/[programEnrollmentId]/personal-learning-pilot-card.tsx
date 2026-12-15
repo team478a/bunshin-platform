@@ -295,41 +295,46 @@ export function PersonalLearningPilotCard({
     setUsefulResult(false);
     await reload();
   }
-  async function requestEvaluation(savedAnswerId: string) {
-    const result = await api<{ status: string; evaluation?: TrainingEvaluation }>(
-      `${base}/answers/${savedAnswerId}/evaluate`,
-      { idempotencyKey: key(`evaluate_${savedAnswerId}`) },
-    );
-    if (result.status === 'READY' && result.evaluation)
-      setEvaluationView({
-        identity: `${base}/${action?.id}/${savedAnswerId}`,
-        result: { status: 'READY', evaluation: result.evaluation },
-        waiting: false,
-        failedRead: false,
-      });
-    await reload();
-    setEvaluationRefresh((value) => value + 1);
-  }
-
   async function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     await run(async () => {
       if (!action) return;
-      let answerId = action.submission?.answerId;
-      if (answerId && action.submission?.evaluationStatus !== 'FAILED') {
+      const existing = action.submission;
+      if (existing && existing.evaluationStatus !== 'FAILED') {
         // A status check must not requeue a job or incur another Provider call.
         setEvaluationRefresh((value) => value + 1);
         return;
       }
-      if (!answerId) {
-        const result = await api<{ answer: { id: string } }>(`${base}/answers`, {
+      let submission: NonNullable<TrainingAction['submission']>;
+      if (existing) {
+        const result = await api<EvaluationObservation<TrainingEvaluation>>(
+          `${base}/answers/${existing.answerId}/evaluate`,
+          { idempotencyKey: key(`evaluate_${existing.answerId}`) },
+        );
+        submission = { ...existing, evaluationStatus: result.status };
+        setEvaluationView({
+          identity: `${base}/${action.id}/${existing.answerId}`,
+          result,
+          waiting: false,
+          failedRead: false,
+        });
+        setEvaluationRefresh((value) => value + 1);
+      } else {
+        const { answer: saved } = await api<{
+          answer: { id: string; evaluationStatus: typeof submission.evaluationStatus };
+        }>(`${base}/answers`, {
           missionAssignmentId: action.id,
           answer,
           idempotencyKey: key(`answer_${action.id}`),
         });
-        answerId = result.answer.id;
+        // Saving queues the evaluation. The returned answer ID is enough to start polling.
+        submission = { answerId: saved.id, evaluationStatus: saved.evaluationStatus };
       }
-      await requestEvaluation(answerId);
+      setSnapshot((value) =>
+        value?.assignment?.id === action.id
+          ? { ...value, assignment: { ...value.assignment, submission } }
+          : value,
+      );
     });
   }
   async function interaction(interactionType: TrainingInteractionType) {

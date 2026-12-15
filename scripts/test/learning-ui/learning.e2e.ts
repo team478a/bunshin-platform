@@ -130,6 +130,7 @@ async function mockLearning(
     pending?: boolean;
     completed?: boolean;
     review?: boolean;
+    snapshotConflictsWhilePending?: boolean;
   } = {},
 ) {
   const value = snapshot();
@@ -149,6 +150,15 @@ async function mockLearning(
     }
     const url = route.request.url;
     const method = route.request.method;
+    if (
+      options.snapshotConflictsWhilePending &&
+      method === 'GET' &&
+      url.endsWith('/personal-learning') &&
+      value.assignment?.submission?.evaluationStatus === 'PENDING'
+    ) {
+      await route.fulfill({ status: 409, json: { error: { code: 'CONFLICT' } } });
+      return;
+    }
     const body = route.request.postData
       ? (JSON.parse(route.request.postData) as {
           operation?: string;
@@ -177,7 +187,7 @@ async function mockLearning(
     } else if (url.endsWith('/answers')) {
       counts.answers += 1;
       value.assignment!.submission = { answerId: 'answer-1', evaluationStatus: 'PENDING' };
-      data = { answer: { id: 'answer-1' } };
+      data = { answer: { id: 'answer-1', evaluationStatus: 'PENDING' } };
     } else if (method === 'POST' && body?.operation === 'PRACTICE' && body.command) {
       if (body.command.action === 'START')
         value.practice = {
@@ -269,7 +279,7 @@ test('learner reads steps, answers, sees async assessment and proceeds to next p
   screen,
   browser,
 }) => {
-  const counts = await mockLearning(browser);
+  const counts = await mockLearning(browser, { snapshotConflictsWhilePending: true });
   await app.open('/');
   await screen.getByRole('button', 'この方法で実践を始める').tap();
   await expect(screen.getByRole('heading', 'AIへの指示を作る')).toBeVisible();
@@ -296,7 +306,8 @@ test('learner reads steps, answers, sees async assessment and proceeds to next p
   await expect(screen.getByRole('heading', '背景情報を伝える')).toBeVisible();
   await expect(screen.getByRole('heading', 'できています')).toBeHidden();
   expect(counts.answers).toBe(1);
-  expect(counts.queue).toBe(1);
+  expect(counts.queue).toBe(0);
+  expect(counts.reads).toBeGreaterThan(1);
   expect(counts.next).toBe(1);
 });
 
@@ -319,7 +330,11 @@ test('FAILED does not advance or retry automatically; learner can explicitly ret
   screen,
   browser,
 }) => {
-  const counts = await mockLearning(browser, { restored: true, failed: true });
+  const counts = await mockLearning(browser, {
+    restored: true,
+    failed: true,
+    snapshotConflictsWhilePending: true,
+  });
   await app.open('/');
   await expect(screen.getByRole('button', 'AI評価をもう一度試す')).toBeVisible();
   expect(counts.queue).toBe(0);
