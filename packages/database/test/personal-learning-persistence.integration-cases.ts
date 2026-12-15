@@ -1175,7 +1175,8 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect((await f.practice.readPractice(f.actor)).current?.candidate.proposal).toEqual(
         candidate.proposal,
       );
-      const submitted = await new PrismaTrainingAnswerRepository(client, () => now).submit({
+      const answers = new PrismaTrainingAnswerRepository(client, () => now);
+      const input = {
         workspaceId: f.scope.workspaceId,
         groupId: f.scope.groupId,
         actorUserId: f.actor.actorUserId,
@@ -1183,16 +1184,37 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         missionAssignmentId: current.assignmentId,
         answer: '見出しを一か所直した文章です。',
         practiceEvidence: {
-          kind: 'TEXT',
+          kind: 'TEXT' as const,
           content: '見出しを一か所直した文章です。',
           expectedRevision: 0,
           candidateId: current.candidate.id,
           materialVersion: current.candidate.materialVersion,
+          quizOptionId: 'date',
         },
         idempotencyKey: randomUUID(),
         occurredAt: now,
-      });
+      };
+      await expect(
+        answers.submit({
+          ...input,
+          practiceEvidence: { ...input.practiceEvidence, quizOptionId: 'other-lesson-option' },
+        }),
+      ).resolves.toEqual({ outcome: 'CONFLICT' });
+      const submitted = await answers.submit(input);
       if (submitted.outcome !== 'SUBMITTED') throw new Error('evidence not saved');
+      await expect(answers.submit(input)).resolves.toMatchObject({
+        outcome: 'ALREADY_SUBMITTED',
+        answer: { id: submitted.answer.id },
+      });
+      await expect(
+        answers.submit({
+          ...input,
+          practiceEvidence: { ...input.practiceEvidence, quizOptionId: 'capacity' },
+        }),
+      ).resolves.toEqual({ outcome: 'CONFLICT' });
+      expect((await f.practice.readPractice(f.actor)).current?.submissions).toMatchObject([
+        { answerId: submitted.answer.id, quizOptionId: 'date' },
+      ]);
       await expect(
         new PrismaPersonalLearningAssessmentGate(client, () => now).authorizeAssessment(
           f.actor,

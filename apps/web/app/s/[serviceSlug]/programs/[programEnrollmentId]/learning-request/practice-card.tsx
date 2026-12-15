@@ -59,6 +59,16 @@ export function LearningPracticeCard({
   const currentDraft = state.current;
   const note = currentDraft?.note;
   const latest = currentDraft?.submissions.at(-1);
+  const [selectedQuiz, setSelectedQuiz] = useState<{
+    assignmentId: string;
+    optionId: string | null;
+  } | null>(null);
+  const quizChoice =
+    currentDraft && selectedQuiz?.assignmentId === currentDraft.assignmentId
+      ? selectedQuiz.optionId
+      : (latest?.quizOptionId ?? null);
+  const quizOptionId =
+    evidenceKind === 'TEXT' && currentDraft?.candidate.proposal.interaction ? quizChoice : null;
   const savedEvidence =
     note && (!latest || Date.parse(note.reportedAt) > Date.parse(latest.createdAt))
       ? note.text
@@ -182,6 +192,7 @@ export function LearningPracticeCard({
       expectedRevision: current.submissions.length,
       kind: evidenceKind,
       content: evidence.trim(),
+      ...(quizOptionId ? { quizOptionId } : {}),
     });
     const operation =
       evidenceRetry?.serialized === serialized
@@ -207,7 +218,7 @@ export function LearningPracticeCard({
       onChange(result.data);
       setEvidenceRetry(null);
       writeTabDraft(draftKey, null);
-      if (!simpleStart) setEvidence('');
+      if (!simpleStart && !current.candidate.proposal.interaction) setEvidence('');
       setMessage('提出を保存しました。確認結果はこの画面に表示します。');
     } catch (error) {
       setMessage(
@@ -259,6 +270,11 @@ export function LearningPracticeCard({
                 key={guidedReview ? latestSubmission?.answerId : current.candidate.id}
                 material={current.candidate.proposal.interaction}
                 guidedReview={guidedReview}
+                selection={{
+                  value: quizChoice,
+                  onChange: (optionId) =>
+                    setSelectedQuiz({ assignmentId: current.assignmentId, optionId }),
+                }}
               />
             )
           )}
@@ -361,7 +377,11 @@ export function LearningPracticeCard({
                 current.submissions.some(
                   (item) => item.review?.state === 'CURRENT_STEP_EVIDENCE',
                 )) ||
-              (simpleStart && current.submissions.at(-1)?.content === evidence.trim())
+              ((simpleStart || current.candidate.proposal.interaction) &&
+                evidenceKind === 'TEXT' &&
+                latestSubmission?.kind === 'TEXT' &&
+                latestSubmission.content === evidence.trim() &&
+                (!quizOptionId || latestSubmission.quizOptionId === quizOptionId))
             }
             onClick={() => void submitEvidence()}
           >
@@ -401,11 +421,14 @@ export function LearningPracticeCard({
                         : '確認済み'}
                   </p>
                   <p>{item.content}</p>
+                  {item.quizOptionId && <p>理解度確認の回答を提出しました。</p>}
                   {item.review && (
                     <>
                       <p>
                         {item.review.state === 'CURRENT_STEP_EVIDENCE'
-                          ? '今回の基準に対応する内容が提出文から見つかりました。独力での再現や目標全体の達成を示すものではありません。'
+                          ? item.quizOptionId
+                            ? '今回の基準に対応する証拠を確認しました。独力での再現や目標全体の達成を示すものではありません。'
+                            : '今回の基準に対応する内容が提出文から見つかりました。独力での再現や目標全体の達成を示すものではありません。'
                           : item.review.state === 'SELF_REPORT_ONLY'
                             ? '本人の報告として記録しました。提出物からの確認はできていません。'
                             : item.review.state === 'UNABLE_TO_ASSESS'
@@ -413,7 +436,10 @@ export function LearningPracticeCard({
                               : '追加の確認が必要です。'}
                       </p>
                       {item.review.observed.length > 0 && (
-                        <p>提出文で確認できた点：{item.review.observed.join('／')}</p>
+                        <p>
+                          {item.quizOptionId ? '提出で確認できた点' : '提出文で確認できた点'}：
+                          {item.review.observed.join('／')}
+                        </p>
                       )}
                       {item.review.notEstablished.length > 0 && (
                         <p>まだ確認できていない点：{item.review.notEstablished.join('／')}</p>

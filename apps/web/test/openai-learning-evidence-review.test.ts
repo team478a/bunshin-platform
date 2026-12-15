@@ -213,4 +213,55 @@ describe('personal learning evidence review', () => {
     expect(result.value).toBeNull();
     expect(result.measurement.success).toBe(false);
   });
+
+  it.each([
+    { correct: true, selectedAnswer: '先の回答を踏まえて聞く' },
+    { correct: false, selectedAnswer: '別の話題に切り替える' },
+    null,
+  ])('reviews the practical excerpt and independently checked quiz result (%j)', async (choice) => {
+    const quiz = choice && {
+      ...choice,
+      question: '最初の回答を深掘りする方法は？',
+      criterion: '最初の回答をもとに質問する',
+    };
+    const lesson = {
+      ...material,
+      criteria: ['回答に沿った追加質問を提出した', '確認問題の正解画面を提出した'],
+      quiz,
+    };
+    const content = '回答にある遊びを二人でするには？';
+    const input = {
+      material: lesson,
+      kind: 'TEXT' as const,
+      content,
+      model: 'gpt-5-mini',
+      maxRequestBytes: 20_000,
+      maxOutputTokens: 400,
+    };
+    const requestBody = learningEvidenceReviewBody(input);
+    const request = JSON.parse(requestBody) as { input: { content: string }[] };
+    expect(JSON.parse(request.input[1]!.content)).toMatchObject({ quiz, submission: content });
+    expect(request.input[0]?.content).toContain('画像やファイルを添付できない');
+    const result = await generateLearningEvidenceReview({
+      ...input,
+      apiKey: 'test',
+      modelCapabilities: ['STRUCTURED_OUTPUT'],
+      body: requestBody,
+      fetch: () =>
+        Promise.resolve(
+          response({
+            matched: [
+              { criterionIndex: 0, state: 'SEEN_IN_TEXT', evidence: content },
+              { criterionIndex: 1, state: 'SEEN_IN_QUIZ', evidence: '先の回答を踏まえて聞く' },
+            ],
+            feedback: '追加質問の内容を確認しました。',
+            nextAction: '確認問題を見直しましょう。',
+          }),
+        ),
+    });
+    expect(result.value).toMatchObject({
+      state: choice?.correct ? 'CURRENT_STEP_EVIDENCE' : 'FOLLOW_UP',
+      observed: choice?.correct ? lesson.criteria : [lesson.criteria[0]],
+    });
+  });
 });

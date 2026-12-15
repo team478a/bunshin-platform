@@ -104,7 +104,11 @@ createRoot(document.getElementById('root')!).render(
       initial={new URLSearchParams(window.location.search).has('resume') ? lessonWish : null}
       initialPractice={{
         allowed: true,
-        current: new URLSearchParams(window.location.search).has('resume') ? practiceFixture : null,
+        current: new URLSearchParams(window.location.search).has('resume')
+          ? new URLSearchParams(window.location.search).has('interactive')
+            ? interactivePracticeFixture
+            : practiceFixture
+          : null,
       }}
     />
   ) : new URLSearchParams(window.location.search).has('practice') ? (

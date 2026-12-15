@@ -229,6 +229,7 @@ export class PrismaPersonalLearningPracticeRepository
         revision: submitted.revision,
         kind: submitted.kind,
         content: submitted.content,
+        ...(submitted.quizOptionId ? { quizOptionId: submitted.quizOptionId } : {}),
         status: answer.evaluationStatus,
         review,
         createdAt: answer.createdAt.toISOString(),

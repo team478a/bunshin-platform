@@ -51,11 +51,15 @@ function LearningSources({
 export function LearningInteraction({
   material,
   guidedReview = false,
+  selection,
 }: {
   material: LearningInteractiveMaterial;
   guidedReview?: boolean;
+  selection?: { value: string | null; onChange: (choice: string | null) => void };
 }) {
-  const [choice, setChoice] = useState<string | null>(null);
+  const [localChoice, setLocalChoice] = useState<string | null>(null);
+  const choice = selection ? selection.value : localChoice;
+  const setChoice = selection ? selection.onChange : setLocalChoice;
   const result = choice === null ? null : evaluateLearningInteractiveChoice(material, choice);
   const review = guidedReview ? recommendLearningInteraction(material, 'FOLLOW_UP') : null;
   const title = review ? `復習：${material.title}` : material.title;
