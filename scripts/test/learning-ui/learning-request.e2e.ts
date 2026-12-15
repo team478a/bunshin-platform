@@ -57,6 +57,56 @@ function parseRequest(body: string | null | undefined): RequestBody {
   };
 }
 
+test('a saved PC wish about freezing the first row shows both source-backed diagrams', async ({
+  app,
+  screen,
+  browser,
+}) => {
+  const requests: string[] = [];
+  await browser.route('**/api/services/**', async (route) => {
+    requests.push(route.request.url);
+    const payload = parseRequest(route.request.postData);
+    await route.fulfill({
+      json: { data: { ...payload.content, id: 'sheet-practice', revision: 1 } },
+    });
+  });
+  await app.open('/?learning-request&illustrated-reference');
+  const wish = screen.getByLabel('実現したいこと');
+  await wish.fill('Googleスプレッドシートで先頭行を固定したい');
+  await screen.getByText('くわしく伝える（任意）', { exact: true }).tap();
+  await screen.getByLabel('使う端末（任意）').selectOption({ value: 'PC' });
+  const title = screen.getByRole('heading', 'Google スプレッドシートで先頭行を固定する');
+  await expect(title).toBeHidden();
+  await screen.getByRole('button', 'この内容で始める').tap();
+  await expect(title).toBeVisible();
+  await expect(screen.getByText('パソコン向け。画像は操作結果の模式図です。')).toBeVisible();
+  await expect(screen.getByRole('link', 'Google公式の操作手順')).toBeVisible();
+  await expect
+    .poll(() =>
+      browser.evaluate(
+        () =>
+          [...document.images].filter(
+            (img) =>
+              img.src.includes('/learning-materials/sheets-freeze-first-row/') &&
+              img.complete &&
+              img.naturalWidth > 0,
+          ).length,
+      ),
+    )
+    .toBe(2);
+  expect(
+    await browser.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBe(true);
+  expect(requests).toHaveLength(1);
+  await browser.evaluate(() => {
+    document.getElementById('sheets-freeze-title')?.scrollIntoView();
+    return null;
+  });
+  await app.screenshot('sheets-freeze-first-row');
+  await wish.fill('Googleスプレッドシートでフィルタを使いたい');
+  await expect(title).toBeHidden();
+});
+
 test('free wish on smartphone: no inferred environment, preserve wish, save result', async ({
   app,
   screen,

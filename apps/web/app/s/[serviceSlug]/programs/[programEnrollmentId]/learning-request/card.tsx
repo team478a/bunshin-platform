@@ -6,6 +6,7 @@ import { learningOperationMaterialDecision } from '@bunshin/capability-training'
 import { LearningCandidateCard } from './candidate-card';
 import { LearningPracticeCard } from './practice-card';
 import { LearningConversationCard } from './conversation-card';
+import { SheetsFreezeFirstRowMaterial } from '../../../../../../src/components/sheets-freeze-first-row-material';
 import type {
   SavedPersonalLearningRequest,
   PersonalLearningRequestContent,
@@ -340,6 +341,9 @@ export function PersonalLearningRequestCard({
         <section className="service-entry__card" aria-label="操作教材">
           <a href={topicUrl(browserMaterialHref)}>画像付き操作教材を確認する</a>
         </section>
+      )}
+      {browserMaterialHref && operationMaterial?.kind === 'illustrated-reference' && (
+        <SheetsFreezeFirstRowMaterial sourceUrl={operationMaterial.url} />
       )}
       {dynamicMode && operationMaterial?.kind === 'official-reference' && (
         <section className={design.panel} aria-label="公式の操作案内">

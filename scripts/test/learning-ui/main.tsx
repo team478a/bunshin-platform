@@ -182,6 +182,12 @@ createRoot(document.getElementById('root')!).render(
   ) : new URLSearchParams(window.location.search).has('learning-request') ? (
     <PersonalLearningRequestCard
       endpoint="/api/services/synthetic/learning-request"
+      dynamicMode={new URLSearchParams(window.location.search).has('illustrated-reference')}
+      browserMaterialHref={
+        new URLSearchParams(window.location.search).has('illustrated-reference')
+          ? '/synthetic/browser-material'
+          : undefined
+      }
       initial={
         new URLSearchParams(window.location.search).has('resume')
           ? {

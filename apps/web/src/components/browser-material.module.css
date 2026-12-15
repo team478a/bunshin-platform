@@ -72,6 +72,10 @@
   gap: 0.75rem;
 }
 
+.images figure {
+  margin: 0;
+}
+
 .images img,
 .detail img {
   display: block;
