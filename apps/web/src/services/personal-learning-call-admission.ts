@@ -5,8 +5,22 @@ import {
   TrainingAnswerEvaluationJobError,
   type PersonalLearningActor,
 } from '@bunshin/application';
+import { createLogger } from '@bunshin/observability';
+import { ApplicationError } from '@bunshin/shared';
 import { personalLearningPilotEnabled } from './personal-learning-pilot-access';
 import { personalLearningPricingRegistry } from '../observability/personal-learning-ai-call';
+
+const logger = createLogger();
+const safeRepositoryReasons = new Map([
+  ['pilot call configuration unavailable', 'SCOPE_OR_POLICY_MISMATCH'],
+  ['pilot authority unavailable', 'PROGRAM_SCOPE_MISMATCH'],
+  ['pilot job unavailable', 'JOB_LEASE_OR_SCOPE_MISMATCH'],
+  ['pilot call attempt already admitted', 'ALREADY_ADMITTED'],
+  ['learning call cost unavailable', 'COST_UNAVAILABLE'],
+  ['learning call limit reached', 'PROGRAM_LIMIT_REACHED'],
+  ['production evaluation budget reached', 'EVALUATION_LIMIT_REACHED'],
+  ['production evaluation authorization unavailable', 'EVALUATION_WINDOW_CLOSED'],
+]);
 
 export async function admitPersonalLearningCall(input: {
   actor: PersonalLearningActor;
@@ -17,22 +31,28 @@ export async function admitPersonalLearningCall(input: {
   provider: string;
   model: string;
 }) {
-  const denied = () =>
-    new TrainingAnswerEvaluationJobError('PERSONAL_LEARNING_CALL_ADMISSION_DENIED', false);
+  const denied = (reason: string, error?: unknown) => {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    logger.warn('personal learning assessment admission denied', {
+      jobId: input.jobId,
+      attemptCount: input.attemptCount,
+      reason,
+      applicationCode: error instanceof ApplicationError ? error.code : undefined,
+      prismaCode: typeof code === 'string' && /^P[0-9]{4}$/.test(code) ? code : undefined,
+    });
+    return new TrainingAnswerEvaluationJobError('PERSONAL_LEARNING_CALL_ADMISSION_DENIED', false);
+  };
   let value: unknown;
   try {
     value = JSON.parse(process.env['PERSONAL_LEARNING_CALL_ADMISSION'] ?? 'null');
   } catch {
-    throw denied();
+    throw denied('INVALID_POLICY_JSON');
   }
   const policy = parsePersonalLearningCallAdmissionPolicy(value);
-  if (
-    !policy ||
-    policy.model !== input.model ||
-    input.provider !== (policy.provider ?? 'openai') ||
-    !personalLearningPilotEnabled()
-  )
-    throw denied();
+  if (!policy) throw denied('POLICY_UNAVAILABLE');
+  if (policy.model !== input.model || input.provider !== (policy.provider ?? 'openai'))
+    throw denied('PROVIDER_OR_MODEL_MISMATCH');
+  if (!personalLearningPilotEnabled()) throw denied('PILOT_DISABLED');
   const db = await import('@bunshin/database');
   const repo = new db.PrismaPersonalLearningCallAdmission(db.prisma);
   const environment = {
@@ -48,9 +68,13 @@ export async function admitPersonalLearningCall(input: {
       pricingRegistry: personalLearningPricingRegistry(),
       environment: environment[getServerEnvironment().APP_ENV],
     });
-  } catch {
+  } catch (error) {
     // No request on missing schema, failed authorization, exhausted limits or conflict.
-    throw denied();
+    const reason =
+      error instanceof ApplicationError
+        ? (safeRepositoryReasons.get(error.message) ?? 'REPOSITORY_AUTHORIZATION_DENIED')
+        : 'REPOSITORY_ERROR';
+    throw denied(reason, error);
   }
   return {
     requestLimits: {

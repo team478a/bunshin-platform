@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const fake = vi.hoisted(() => ({ admit: vi.fn(), settle: vi.fn(), enabled: true }));
+import { ApplicationError } from '@bunshin/shared';
+const fake = vi.hoisted(() => ({ admit: vi.fn(), settle: vi.fn(), warn: vi.fn(), enabled: true }));
+vi.mock('@bunshin/observability', () => ({ createLogger: () => ({ warn: fake.warn }) }));
 vi.mock('@bunshin/config', () => ({ getServerEnvironment: () => ({ APP_ENV: 'staging' }) }));
 vi.mock('../src/services/personal-learning-pilot-access', () => ({
   personalLearningPilotEnabled: () => fake.enabled,
@@ -86,6 +88,28 @@ describe('server Pilot call admission', () => {
       category: 'PERSONAL_LEARNING_CALL_ADMISSION_DENIED',
       retryable: false,
     });
+    expect(fake.warn).toHaveBeenCalledWith(
+      'personal learning assessment admission denied',
+      expect.objectContaining({ reason: 'REPOSITORY_ERROR', jobId: 'job' }),
+    );
+    expect(JSON.stringify(fake.warn.mock.calls)).not.toContain('private error');
+  });
+  it('distinguishes a program budget refusal from a model mismatch without admitting a call', async () => {
+    await expect(admitPersonalLearningCall({ ...input, model: 'other' })).rejects.toMatchObject({
+      retryable: false,
+    });
+    expect(fake.admit).not.toHaveBeenCalled();
+    expect(fake.warn).toHaveBeenLastCalledWith(
+      'personal learning assessment admission denied',
+      expect.objectContaining({ reason: 'PROVIDER_OR_MODEL_MISMATCH' }),
+    );
+
+    fake.admit.mockRejectedValue(new ApplicationError('FORBIDDEN', 'learning call limit reached'));
+    await expect(admitPersonalLearningCall(input)).rejects.toMatchObject({ retryable: false });
+    expect(fake.warn).toHaveBeenLastCalledWith(
+      'personal learning assessment admission denied',
+      expect.objectContaining({ reason: 'PROGRAM_LIMIT_REACHED' }),
+    );
   });
   it('uses the server environment and does not refund the daily attempt on settlement', async () => {
     const permit = await admitPersonalLearningCall(input);
