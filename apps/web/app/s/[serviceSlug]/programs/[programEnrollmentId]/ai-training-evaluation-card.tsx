@@ -23,6 +23,7 @@ export function AiTrainingEvaluationCard({
   saveWorkResult,
   loadNextMission,
   pilot = false,
+  completesPlan = false,
 }: {
   serviceSlug: string;
   state: TrainingParticipantState;
@@ -38,7 +39,9 @@ export function AiTrainingEvaluationCard({
   saveWorkResult: (result: TrainingWorkResult) => Promise<void>;
   loadNextMission: () => Promise<void>;
   pilot?: boolean;
+  completesPlan?: boolean;
 }) {
+  const completionAvailable = completesPlan && evaluation.result === 'PASS';
   return (
     <section className="service-entry__card training-card" aria-labelledby="training-result-title">
       <p className="eyebrow">回答の確認結果</p>
@@ -93,7 +96,11 @@ export function AiTrainingEvaluationCard({
           </ul>
         </div>
       ) : null}
-      <p className="training-recommendation">{evaluation.nextRecommendation}</p>
+      <p className="training-recommendation">
+        {completionAvailable
+          ? '最終課題に合格しました。学習プランを完了しましょう。'
+          : evaluation.nextRecommendation}
+      </p>
       {message ? <p className="notice notice--success">{message}</p> : null}
       {error ? <p className="notice notice--error">{error}</p> : null}
       {!pilot && evaluation.result === 'PASS' ? (
@@ -163,9 +170,11 @@ export function AiTrainingEvaluationCard({
           ? '更新しています…'
           : evaluation.result === 'REVIEW'
             ? '復習してもう一度回答する'
-            : !pilot && workResult === null
-              ? '仕事で使ったかを選んでください'
-              : '次の課題を見る'}
+            : completionAvailable
+              ? '学習プランを完了する'
+              : !pilot && workResult === null
+                ? '仕事で使ったかを選んでください'
+                : '次の課題を見る'}
       </button>
     </section>
   );
