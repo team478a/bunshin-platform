@@ -1327,6 +1327,34 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect((await f.practice.readPractice(actor)).current?.assignmentId).toBe(
         current.assignmentId,
       );
+      const answer = await new PrismaTrainingAnswerRepository(client, () => now).submit({
+        workspaceId: f.scope.workspaceId,
+        groupId: f.scope.groupId,
+        actorUserId: actor.actorUserId,
+        programEnrollmentId: f.enrollment.id,
+        missionAssignmentId: current.assignmentId,
+        answer: '二つ目のテーマの提出',
+        practiceEvidence: {
+          kind: 'TEXT',
+          content: '二つ目のテーマの提出',
+          expectedRevision: 0,
+          candidateId: current.candidate.id,
+          materialVersion: current.candidate.materialVersion,
+        },
+        idempotencyKey: randomUUID(),
+        occurredAt: now,
+      });
+      if (answer.outcome !== 'SUBMITTED') throw new Error('topic submission not saved');
+      const gate = new PrismaPersonalLearningAssessmentGate(client, () => now);
+      await expect(
+        gate.authorizeAssessment(firstActor, current.assignmentId, answer.answer.id),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(
+        gate.authorizeAssessment(f.actor, current.assignmentId, answer.answer.id),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(
+        gate.authorizeAssessment(actor, current.assignmentId, answer.answer.id),
+      ).resolves.toBeUndefined();
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
       const f = await dynamicPracticeFixture('EXTERNAL', true);

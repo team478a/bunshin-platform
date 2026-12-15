@@ -102,6 +102,7 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
           denied();
         if (
           dynamic.version !== PERSONAL_LEARNING_PRACTICE_VERSION ||
+          (dynamic.topicId ?? null) !== (actor.topicId ?? null) ||
           Object.entries(s).some(([key, value]) => savedScope[key] !== value) ||
           candidate.materialVersion !== 1 ||
           candidate.confirmedAt == null ||

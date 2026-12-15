@@ -1,4 +1,5 @@
 import 'server-only';
+import { z } from 'zod';
 import type { Prisma } from '@bunshin/database';
 import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
@@ -111,6 +112,8 @@ export async function executePersonalLearningEvidenceReview(input: {
   });
   if (!assignment) throw new ApplicationError('NOT_FOUND', 'practice assignment unavailable');
   const dynamic = object(object(assignment.displaySnapshot).dynamicPractice);
+  const topicId = z.string().uuid().nullish().safeParse(dynamic.topicId);
+  if (!topicId.success) throw new ApplicationError('CONFLICT', 'practice topic unavailable');
   const candidate = object(dynamic.candidate);
   const proposal = validateLearningLessonProposal(candidate.proposal);
   const originalWish = candidate.originalText;
@@ -159,6 +162,7 @@ export async function executePersonalLearningEvidenceReview(input: {
     throw new ApplicationError('CONFIGURATION_ERROR', 'practice review model mismatch');
   const actor = {
     actorUserId: input.actorUserId,
+    ...(topicId.data ? { topicId: topicId.data } : {}),
     scope: {
       workspaceId: input.workspaceId,
       groupId: input.groupId,
@@ -310,9 +314,8 @@ export async function executePersonalLearningEvidenceReview(input: {
         },
         select: { id: true, answer: true },
       });
-      const currentCandidate = object(
-        object(object(current?.displaySnapshot).dynamicPractice).candidate,
-      );
+      const currentPractice = object(object(current?.displaySnapshot).dynamicPractice);
+      const currentCandidate = object(currentPractice.candidate);
       const currentSubmission = latestAnswer
         ? parseStoredPersonalLearningEvidenceSubmission(latestAnswer.answer)
         : null;
@@ -320,6 +323,7 @@ export async function executePersonalLearningEvidenceReview(input: {
         !allowed ||
         !current ||
         !latestAnswer ||
+        (currentPractice.topicId ?? null) !== (actor.topicId ?? null) ||
         currentCandidate.id !== submission.candidateId ||
         currentCandidate.materialVersion !== submission.materialVersion ||
         currentSubmission?.revision !== submission.revision
