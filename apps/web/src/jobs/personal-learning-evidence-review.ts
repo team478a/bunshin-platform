@@ -5,6 +5,7 @@ import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
   parseStoredPersonalLearningEvidenceSubmission,
   parsePersonalLearningCallAdmissionPolicy,
+  resolvePracticeQuizEvidence,
   validateLearningLessonProposal,
   type AiCallMeasurement,
 } from '@bunshin/application';
@@ -79,7 +80,6 @@ export async function executePersonalLearningEvidenceReview(input: {
     throw new ApplicationError('NOT_FOUND', 'practice evaluator unavailable');
   const offerPolicy = personalLearningOfferPolicy(program.settings);
   if (!offerPolicy) throw new ApplicationError('NOT_FOUND', 'practice evaluator unavailable');
-  const promptVersion = personalLearningOfferPromptPolicy(offerPolicy).evidenceReviewVersion;
   await requireAiTrainingUsageConsent({
     workspaceId: input.workspaceId,
     groupId: input.groupId,
@@ -128,11 +128,18 @@ export async function executePersonalLearningEvidenceReview(input: {
   )
     throw new ApplicationError('CONFLICT', 'practice evidence context changed');
 
+  const quiz = submission.quizOptionId
+    ? resolvePracticeQuizEvidence(proposal.interaction, submission.quizOptionId)
+    : null;
+  if (submission.quizOptionId && !quiz)
+    throw new ApplicationError('CONFLICT', 'practice quiz evidence context changed');
+  const promptVersion = personalLearningOfferPromptPolicy(offerPolicy).evidenceReviewVersion;
   const material = {
     originalWish,
     outcome: proposal.outcome,
     criteria: proposal.criteria,
     ...(offerPolicy === 'AI_SKILL_V1' ? { practice: proposal.practice } : {}),
+    ...(offerPolicy === 'AI_SKILL_V1' && proposal.interaction ? { quiz } : {}),
   };
 
   const operationKey = `training-evaluation:${answer.id}:${input.jobId}:attempt:${input.attemptCount}`;
@@ -326,6 +333,7 @@ export async function executePersonalLearningEvidenceReview(input: {
         (currentPractice.topicId ?? null) !== (actor.topicId ?? null) ||
         currentCandidate.id !== submission.candidateId ||
         currentCandidate.materialVersion !== submission.materialVersion ||
+        currentSubmission?.quizOptionId !== submission.quizOptionId ||
         currentSubmission?.revision !== submission.revision
       )
         throw new ApplicationError('CONFLICT', 'practice review context changed');

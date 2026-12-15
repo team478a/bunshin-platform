@@ -1,6 +1,7 @@
 import 'server-only';
 import { z } from 'zod';
 import { ApplicationError, toApiError } from '@bunshin/shared';
+import { PRACTICE_QUIZ_OPTION_ID } from '@bunshin/application';
 import { currentUserProvider } from '../auth/current-user';
 import { requireSameOrigin } from '../auth/request-security';
 import { resolvePersonalLearningRequestActor } from '../services/personal-learning-request-access';
@@ -58,6 +59,7 @@ const body = z.discriminatedUnion('action', [
       expectedRevision: z.number().int().min(0).max(99),
       kind: z.enum(['TEXT', 'SELF_REPORT']),
       content: z.string().trim().min(1).max(10_000),
+      quizOptionId: z.string().regex(PRACTICE_QUIZ_OPTION_ID).optional(),
     })
     .strict(),
 ]);
@@ -134,6 +136,8 @@ export async function learningPracticeResponse(
       return Response.json({ data: await repo.readPractice(actor) }, { headers });
     }
     if (input.action === 'EVIDENCE') {
+      if (input.quizOptionId && input.kind !== 'TEXT')
+        throw new ApplicationError('VALIDATION_ERROR', 'invalid practice quiz evidence');
       const submitted = await new db.PrismaTrainingAnswerRepository(db.prisma).submit({
         workspaceId: actor.scope.workspaceId,
         groupId: actor.scope.groupId,
@@ -147,6 +151,7 @@ export async function learningPracticeResponse(
           expectedRevision: input.expectedRevision,
           candidateId: input.candidateId,
           materialVersion: input.materialVersion,
+          ...(input.quizOptionId ? { quizOptionId: input.quizOptionId } : {}),
         },
         idempotencyKey: input.idempotencyKey,
         occurredAt: new Date(),

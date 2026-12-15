@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto';
-import { AI_TRAINING_V1_MODULE_KEY } from '@bunshin/capability-training';
+import {
+  AI_TRAINING_V1_MODULE_KEY,
+  personalLearningOfferPolicy,
+} from '@bunshin/capability-training';
 import {
   PERSONAL_LEARNING_PRACTICE_MISSION,
   PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION,
   parseStoredPersonalLearningEvidenceSubmission,
+  resolvePracticeQuizEvidence,
+  validateLearningLessonProposal,
   validatePersonalLearningEvidenceSubmission,
+  type StoredPersonalLearningEvidenceSubmission,
 } from '@bunshin/application';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from './index';
@@ -29,6 +35,25 @@ export type TrainingAnswerSubmissionResult =
     }
   | { outcome: 'NOT_FOUND' | 'CONFLICT' };
 
+type PracticeEvidence = Omit<
+  StoredPersonalLearningEvidenceSubmission,
+  'schemaVersion' | 'revision'
+> & {
+  expectedRevision: number;
+};
+
+function encodePracticeEvidence(evidence: PracticeEvidence, revision: number): string {
+  return JSON.stringify({
+    schemaVersion: PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION,
+    kind: evidence.kind,
+    content: evidence.content,
+    candidateId: evidence.candidateId,
+    materialVersion: evidence.materialVersion,
+    revision,
+    ...(evidence.quizOptionId === undefined ? {} : { quizOptionId: evidence.quizOptionId }),
+  });
+}
+
 export class PrismaTrainingAnswerRepository {
   constructor(
     private readonly client: PrismaClient = prisma,
@@ -42,13 +67,7 @@ export class PrismaTrainingAnswerRepository {
     programEnrollmentId: string;
     missionAssignmentId: string;
     answer: string;
-    practiceEvidence?: {
-      kind: 'TEXT' | 'SELF_REPORT';
-      content: string;
-      expectedRevision: number;
-      candidateId: string;
-      materialVersion: number;
-    };
+    practiceEvidence?: PracticeEvidence;
     idempotencyKey: string;
     occurredAt: Date;
   }): Promise<TrainingAnswerSubmissionResult> {
@@ -157,7 +176,9 @@ export class PrismaTrainingAnswerRepository {
         if (dynamic) {
           const evidence = input.practiceEvidence;
           const snapshot = assignment.displaySnapshot as {
-            dynamicPractice?: { candidate?: { id?: string; materialVersion?: number } };
+            dynamicPractice?: {
+              candidate?: { id?: string; materialVersion?: number; proposal?: unknown };
+            };
           };
           if (!evidence) return { outcome: 'NOT_FOUND' } as const;
           if (
@@ -167,6 +188,18 @@ export class PrismaTrainingAnswerRepository {
           )
             return { outcome: 'CONFLICT' } as const;
           validatePersonalLearningEvidenceSubmission(evidence);
+          if (evidence.quizOptionId) {
+            if (personalLearningOfferPolicy(program.settings) !== 'AI_SKILL_V1')
+              return { outcome: 'CONFLICT' } as const;
+            const proposal = validateLearningLessonProposal(
+              snapshot.dynamicPractice?.candidate?.proposal,
+            );
+            if (
+              proposal.status !== 'READY' ||
+              !resolvePracticeQuizEvidence(proposal.interaction, evidence.quizOptionId)
+            )
+              return { outcome: 'CONFLICT' } as const;
+          }
           const history = await tx.trainingMissionAnswer.findMany({
             where: {
               workspaceId: input.workspaceId,
@@ -199,14 +232,7 @@ export class PrismaTrainingAnswerRepository {
           )
             return { outcome: 'CONFLICT' } as const;
           evidenceRevision = history.length + 1;
-          answerValue = JSON.stringify({
-            schemaVersion: PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION,
-            kind: evidence.kind,
-            content: evidence.content,
-            candidateId: evidence.candidateId,
-            materialVersion: evidence.materialVersion,
-            revision: evidenceRevision,
-          });
+          answerValue = encodePracticeEvidence(evidence, evidenceRevision);
         } else {
           if (input.practiceEvidence) return { outcome: 'NOT_FOUND' } as const;
           const existingAnswer = await tx.trainingMissionAnswer.findFirst({
@@ -297,13 +323,7 @@ export class PrismaTrainingAnswerRepository {
       programEnrollmentId: string;
       missionAssignmentId: string;
       answer: string;
-      practiceEvidence?: {
-        kind: 'TEXT' | 'SELF_REPORT';
-        content: string;
-        expectedRevision: number;
-        candidateId: string;
-        materialVersion: number;
-      };
+      practiceEvidence?: PracticeEvidence;
     },
     event: {
       id: string;
@@ -327,14 +347,7 @@ export class PrismaTrainingAnswerRepository {
       return { outcome: 'CONFLICT' };
     }
     const answerValue = input.practiceEvidence
-      ? JSON.stringify({
-          schemaVersion: PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION,
-          kind: input.practiceEvidence.kind,
-          content: input.practiceEvidence.content,
-          candidateId: input.practiceEvidence.candidateId,
-          materialVersion: input.practiceEvidence.materialVersion,
-          revision: input.practiceEvidence.expectedRevision + 1,
-        })
+      ? encodePracticeEvidence(input.practiceEvidence, input.practiceEvidence.expectedRevision + 1)
       : input.answer;
     const answerDigest = createHash('sha256').update(answerValue).digest('hex');
     const storedDigest = (event.metadata as { answerDigest?: unknown } | null)?.answerDigest;

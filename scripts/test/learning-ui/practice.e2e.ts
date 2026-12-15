@@ -3,7 +3,7 @@ import { expect } from 'e2e';
 import { interactivePracticeFixture, practiceFixture } from './practice-fixture';
 import { lessonCandidate, lessonWish } from './lesson-fixture';
 
-test('interactive practice remains separate from submission and opens guided review after follow-up', async ({
+test('the full learner page includes the quiz in the submission and opens guided review', async ({
   app,
   browser,
   screen,
@@ -24,6 +24,7 @@ test('interactive practice remains separate from submission and opens guided rev
                 revision: 1,
                 kind: 'TEXT',
                 content: '営業時間表を確認しました',
+                quizOptionId: 'correct',
                 status: 'READY',
                 review: {
                   state: 'FOLLOW_UP',
@@ -51,6 +52,7 @@ test('interactive practice remains separate from submission and opens guided rev
   await screen.getByLabel('できたこと、または確認してほしい内容').fill('営業時間表を確認しました');
   await screen.getByRole('button', '提出して今回の基準を確認').tap();
   await expect(screen.getByRole('heading', '復習：お店の案内を確認する')).toBeVisible();
+  await screen.getByRole('button', 'もう一度試す').tap();
   await expect(screen.getByText('営業時間表を見てください。')).toBeVisible();
   await expect(screen.getByRole('button', '次の実践を提案してもらう')).toHaveCount(0);
   await expect(screen.getByRole('button', '10時')).toBeEnabled();
@@ -62,6 +64,7 @@ test('interactive practice remains separate from submission and opens guided rev
     assignmentId: interactivePracticeFixture.assignmentId,
     candidateId: interactivePracticeFixture.candidate.id,
     content: '営業時間表を確認しました',
+    quizOptionId: 'correct',
   });
 });
 test('confirmed material starts once and records short self report on smartphone', async ({
@@ -381,4 +384,67 @@ test('Manaberu resumes the saved draft without any mutation', async ({ app, scre
   await app.open('/?simple-start&resume#practice-record');
   await expect(draft).toHaveValue(unsaved);
   await expect(screen.getByRole('button', 'フィードバックを見る')).toBeEnabled();
+});
+
+test('Manaberu submits a corrected quiz choice with the same practice text', async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const calls: Record<string, unknown>[] = [];
+  const content = '営業時間表には開店10時と書いてありました';
+  await browser.route('**/api/synthetic/simple-practice', async (route) => {
+    const body = JSON.parse(route.request.postData ?? '{}') as Record<string, unknown>;
+    if (body.action !== 'EVIDENCE') {
+      await route.fulfill({
+        json: { data: { allowed: true, current: interactivePracticeFixture } },
+      });
+      return;
+    }
+    calls.push(body);
+    await route.fulfill({
+      json: {
+        data: {
+          allowed: true,
+          current: {
+            ...interactivePracticeFixture,
+            submissions: calls.map((call, index) => ({
+              answerId: String(index),
+              revision: index + 1,
+              kind: 'TEXT',
+              content,
+              quizOptionId: call.quizOptionId,
+              status: 'READY',
+              review: {
+                state: index === 0 ? 'FOLLOW_UP' : 'CURRENT_STEP_EVIDENCE',
+                observed: [],
+                notEstablished: [],
+                feedback: '提出を確認しました。',
+                nextAction:
+                  index === 0 ? '確認問題をもう一度解きましょう。' : '次の実践へ進めます。',
+              },
+              createdAt: lessonWish.createdAt,
+            })),
+          },
+        },
+      },
+    });
+  });
+  await app.open('/?simple-start&resume&interactive');
+  await screen.getByRole('button', '9時').tap();
+  await expect(screen.getByText('解説を読んで、もう一度試せます。')).toBeVisible();
+  expect(calls).toHaveLength(0);
+  await screen.getByLabel('練習の下書き').fill(content);
+  const feedback = screen.getByRole('button', 'フィードバックを見る');
+  await feedback.tap();
+  await expect(screen.getByText('次にすること：確認問題をもう一度解きましょう。')).toBeVisible();
+  await expect(feedback).toBeDisabled();
+  await screen.getByRole('button', 'もう一度試す').tap();
+  await screen.getByRole('button', '10時').tap();
+  await feedback.tap();
+  await expect(screen.getByRole('button', '次の実践を提案してもらう')).toBeVisible();
+  expect(calls).toMatchObject([
+    { action: 'EVIDENCE', expectedRevision: 0, content, quizOptionId: 'wrong' },
+    { action: 'EVIDENCE', expectedRevision: 1, content, quizOptionId: 'correct' },
+  ]);
 });

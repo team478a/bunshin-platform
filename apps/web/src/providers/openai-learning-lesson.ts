@@ -27,7 +27,7 @@ import {
   validateInteractiveLessonOutput,
 } from './learning-interactive-output';
 
-export const INTERACTIVE_LESSON_PROMPT_SUFFIX = '-interactive-v1';
+export const INTERACTIVE_LESSON_PROMPT_SUFFIX = '-interactive-v2';
 export const LEARNING_LESSON_PROMPT_VERSION =
   'learning-lesson-tool-independent-v4-approved-tool-updates';
 export type LearningPersonaContext = readonly {

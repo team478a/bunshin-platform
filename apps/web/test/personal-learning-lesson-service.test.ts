@@ -323,7 +323,7 @@ describe('lesson generation composition', () => {
     expect(f.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
-        promptVersion: expect.stringMatching(/-interactive-v1$/),
+        promptVersion: expect.stringMatching(/-interactive-v2$/),
       }),
     );
   });

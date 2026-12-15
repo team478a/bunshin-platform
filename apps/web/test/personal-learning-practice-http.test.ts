@@ -229,6 +229,33 @@ describe('dynamic practice HTTP', () => {
     );
     expect(f.start).not.toHaveBeenCalled();
   });
+
+  it.each(['manaberu-style', 'manaberu-ai-validation'])(
+    'accepts a quiz option without accepting a client grade on %s',
+    async (slug) => {
+      const quizSubmission = { ...evidence, quizOptionId: 'option-a' };
+      expect((await learningPracticeResponse(post(quizSubmission), slug, 'e')).status).toBe(200);
+      expect(f.submit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          practiceEvidence: expect.objectContaining({ quizOptionId: 'option-a' }),
+        }),
+      );
+      expect(
+        (
+          await learningPracticeResponse(
+            post({ ...quizSubmission, kind: 'SELF_REPORT' }),
+            slug,
+            'e',
+          )
+        ).status,
+      ).toBe(400);
+      expect(
+        (await learningPracticeResponse(post({ ...quizSubmission, correct: true }), slug, 'e'))
+          .status,
+      ).toBe(400);
+      expect(f.submit).toHaveBeenCalledTimes(1);
+    },
+  );
   it('revisit is uncached and read-only', async () => {
     const response = await learningPracticeResponse(
       new Request('http://localhost/api/practice'),

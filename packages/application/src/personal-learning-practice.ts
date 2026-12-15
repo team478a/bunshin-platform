@@ -5,7 +5,10 @@ import {
   type LearningLessonProposal,
   type SavedLearningLessonCandidate,
 } from './personal-learning-lesson-candidate';
-import type { LearningInteractiveMaterial } from './personal-learning-interactive-material';
+import {
+  evaluateLearningInteractiveChoice,
+  type LearningInteractiveMaterial,
+} from './personal-learning-interactive-material';
 import type { SavedPersonalLearningRequest } from './personal-learning-request';
 import type { PracticeSupportState } from './personal-learning-practice-support';
 
@@ -75,7 +78,28 @@ export function isPracticeFeedbackCategory(value: unknown): value is PracticeFee
   return PRACTICE_FEEDBACK_CATEGORIES.some((category) => category === value);
 }
 export const PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION = 'PERSONAL_LEARNING_EVIDENCE_V1';
+export const PRACTICE_QUIZ_OPTION_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 export type PersonalLearningEvidenceKind = 'TEXT' | 'SELF_REPORT';
+export interface PersonalLearningQuizEvidence {
+  question: string;
+  criterion: string;
+  selectedAnswer: string;
+  correct: boolean;
+}
+
+export function resolvePracticeQuizEvidence(
+  material: LearningInteractiveMaterial | undefined,
+  optionId: string,
+): PersonalLearningQuizEvidence | null {
+  const option = material?.options.find(({ id }) => id === optionId);
+  if (!material || !option) return null;
+  return {
+    question: material.question,
+    criterion: material.criterion,
+    selectedAnswer: option.label,
+    correct: evaluateLearningInteractiveChoice(material, optionId).correct,
+  };
+}
 export type PersonalLearningEvidenceReviewState =
   'CURRENT_STEP_EVIDENCE' | 'FOLLOW_UP' | 'SELF_REPORT_ONLY' | 'UNABLE_TO_ASSESS';
 export interface PersonalLearningEvidenceReview {
@@ -90,6 +114,7 @@ export interface PersonalLearningPracticeSubmission {
   revision: number;
   kind: PersonalLearningEvidenceKind;
   content: string;
+  quizOptionId?: string;
   status: 'PENDING' | 'READY' | 'FAILED';
   review: PersonalLearningEvidenceReview | null;
   createdAt: string;
@@ -98,6 +123,7 @@ export interface StoredPersonalLearningEvidenceSubmission {
   schemaVersion: typeof PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION;
   kind: PersonalLearningEvidenceKind;
   content: string;
+  quizOptionId?: string;
   candidateId: string;
   materialVersion: number;
   revision: number;
@@ -125,6 +151,7 @@ export function validatePersonalLearningEvidenceSubmission(input: {
   kind: PersonalLearningEvidenceKind;
   content: string;
   expectedRevision: number;
+  quizOptionId?: string | undefined;
 }): void {
   if (
     !['TEXT', 'SELF_REPORT'].includes(input.kind) ||
@@ -134,7 +161,11 @@ export function validatePersonalLearningEvidenceSubmission(input: {
     input.content.length > 10_000 ||
     !Number.isSafeInteger(input.expectedRevision) ||
     input.expectedRevision < 0 ||
-    input.expectedRevision >= 100
+    input.expectedRevision >= 100 ||
+    (input.quizOptionId !== undefined &&
+      (input.kind !== 'TEXT' ||
+        typeof input.quizOptionId !== 'string' ||
+        !PRACTICE_QUIZ_OPTION_ID.test(input.quizOptionId)))
   )
     throw new ApplicationError('VALIDATION_ERROR', 'invalid practice evidence');
 }
@@ -171,8 +202,10 @@ export function parseStoredPersonalLearningEvidenceSubmission(
     const parsed: unknown = JSON.parse(value);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const v = parsed as Record<string, unknown>;
+    const hasQuiz = Object.hasOwn(v, 'quizOptionId');
     if (
-      Object.keys(v).length !== 6 ||
+      Object.keys(v).length !== (hasQuiz ? 7 : 6) ||
+      (hasQuiz && typeof v.quizOptionId !== 'string') ||
       v.schemaVersion !== PERSONAL_LEARNING_EVIDENCE_SUBMISSION_VERSION ||
       !['TEXT', 'SELF_REPORT'].includes(String(v.kind)) ||
       typeof v.content !== 'string' ||
@@ -188,6 +221,7 @@ export function parseStoredPersonalLearningEvidenceSubmission(
       kind: v.kind as PersonalLearningEvidenceKind,
       content: v.content,
       expectedRevision: Number(v.revision) - 1,
+      ...(typeof v.quizOptionId === 'string' ? { quizOptionId: v.quizOptionId } : {}),
     });
     return v as unknown as StoredPersonalLearningEvidenceSubmission;
   } catch {
