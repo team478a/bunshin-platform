@@ -1,5 +1,6 @@
 import 'server-only';
 import {
+  PERSONAL_LEARNING_FEATURE_KEYS,
   PERSONAL_LEARNING_OFFER_POLICIES,
   personalLearningFeatures,
   personalLearningMode,
@@ -11,6 +12,7 @@ import { z } from 'zod';
 import { currentUserProvider } from '../auth/current-user';
 import { requireSameOrigin } from '../auth/request-security';
 import { resolveManagedServiceContext } from '../services/public-service';
+import { MANABERU_SERVICE_SLUG } from '../services/service-auth-brand';
 
 const featureSchema = z
   .object({
@@ -174,18 +176,38 @@ export async function programFeatureFlagsResponse(request: Request, serviceSlug:
           current.updatedAt.toISOString() !== input.expectedUpdatedAt
         )
           throw new ApplicationError('CONFLICT', 'Program changed; refresh before saving');
-        if (current.status === 'ACTIVE' || currentPilot(current.settings)['enabled'] === true)
-          throw new ApplicationError('CONFLICT', 'suspend this Program before changing flags');
         const before = readFlags(current.settings);
+        const beforeFeatures = before.learningFeatures;
         const currentOfferPolicy = personalLearningOfferPolicy(current.settings);
         if (currentOfferPolicy === null)
           throw new ApplicationError('CONFIGURATION_ERROR', 'Program offer policy invalid');
-        if (before.learningMode === null || before.learningFeatures === null)
+        if (before.learningMode === null || beforeFeatures === null)
           throw new ApplicationError('CONFIGURATION_ERROR', 'Program feature settings invalid');
 
         const currentSettings = current.settings as Record<string, unknown>;
         const pilot = currentPilot(current.settings);
         const nextOfferPolicy = input.learningOfferPolicy ?? currentOfferPolicy;
+        const running = current.status === 'ACTIVE' || pilot['enabled'] === true;
+        const requestedMaterials = input.learningFeatures.browserMaterials;
+        if (
+          running &&
+          !(
+            serviceSlug === MANABERU_SERVICE_SLUG &&
+            current.status === 'ACTIVE' &&
+            pilot['enabled'] === true &&
+            before.learningMode === 'DYNAMIC_V1' &&
+            input.learningMode === before.learningMode &&
+            currentOfferPolicy === 'AI_SKILL_V1' &&
+            nextOfferPolicy === currentOfferPolicy &&
+            requestedMaterials !== undefined &&
+            requestedMaterials !== (beforeFeatures.browserMaterials ?? false) &&
+            PERSONAL_LEARNING_FEATURE_KEYS.every(
+              (key) =>
+                key === 'browserMaterials' || input.learningFeatures[key] === beforeFeatures[key],
+            )
+          )
+        )
+          throw new ApplicationError('CONFLICT', 'suspend this Program before changing flags');
         if (
           (nextOfferPolicy === 'SIDE_HUSTLE_V1' || currentOfferPolicy === 'SIDE_HUSTLE_V1') &&
           !input.learningFeatures.multiTopic
@@ -208,14 +230,19 @@ export async function programFeatureFlagsResponse(request: Request, serviceSlug:
               'cannot change offer policy while enrollments exist',
             );
         }
-        const learningFeatures = {
-          ...(before.learningFeatures.browserMaterials === undefined
-            ? {}
-            : {
-                browserMaterials: before.learningFeatures.browserMaterials,
-              }),
-          ...input.learningFeatures,
-        };
+        const learningFeatures = running
+          ? {
+              ...(isObject(pilot['learningFeatures']) ? pilot['learningFeatures'] : beforeFeatures),
+              browserMaterials: requestedMaterials,
+            }
+          : {
+              ...(beforeFeatures.browserMaterials === undefined
+                ? {}
+                : {
+                    browserMaterials: beforeFeatures.browserMaterials,
+                  }),
+              ...input.learningFeatures,
+            };
         const nextSettings = {
           ...currentSettings,
           ...(nextOfferPolicy === 'SIDE_HUSTLE_V1' ? { learningOfferPolicy: nextOfferPolicy } : {}),
@@ -225,7 +252,7 @@ export async function programFeatureFlagsResponse(request: Request, serviceSlug:
             learningFeatures,
           },
         };
-        if (nextOfferPolicy === 'AI_SKILL_V1')
+        if (!running && nextOfferPolicy === 'AI_SKILL_V1')
           delete (nextSettings as Record<string, unknown>)['learningOfferPolicy'];
         const updated = await tx.serviceProgram.update({
           where: { id: current.id },

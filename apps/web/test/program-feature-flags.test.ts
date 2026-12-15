@@ -245,6 +245,67 @@ describe('Program-scoped AI-training feature flags', () => {
     expect(f.update).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    'sets only image materials to %s while Manaberu is running',
+    async (enabled) => {
+      const active = {
+        ...program,
+        status: 'ACTIVE',
+        settings: {
+          ...program.settings,
+          learningOfferPolicy: 'AI_SKILL_V1',
+          personalLearningPilot: {
+            ...program.settings.personalLearningPilot,
+            enabled: true,
+            enrollmentIds: [actorId],
+            learningFeatures: { ...oldFeatures, browserMaterials: !enabled },
+          },
+        },
+      };
+      f.findOne.mockResolvedValue(active);
+      f.update.mockImplementationOnce(({ data }) => Promise.resolve({ ...active, ...data }));
+      const input = { ...command, learningFeatures: { ...oldFeatures, browserMaterials: enabled } };
+      const endpoint = 'manaberu-style';
+      expect((await response(post(input), 'demo')).status).toBe(409);
+      expect(
+        (await response(post({ ...input, learningOfferPolicy: 'SIDE_HUSTLE_V1' }), endpoint))
+          .status,
+      ).toBe(409);
+      expect(
+        (
+          await response(
+            post({
+              ...input,
+              learningFeatures: { ...input.learningFeatures, conversation: true },
+            }),
+            endpoint,
+          )
+        ).status,
+      ).toBe(409);
+      expect(f.update).not.toHaveBeenCalled();
+      const result = await response(post(input), endpoint);
+      expect(result.status).toBe(200);
+      expect(f.update).toHaveBeenCalledWith({
+        where: { id: programId },
+        data: {
+          settings: {
+            ...active.settings,
+            personalLearningPilot: {
+              ...active.settings.personalLearningPilot,
+              learningFeatures: input.learningFeatures,
+            },
+          },
+        },
+      });
+      expect(f.audit).toHaveBeenCalledOnce();
+      expect((await result.json()).data).toMatchObject({
+        status: 'ACTIVE',
+        enabled: true,
+        learningFeatures: input.learningFeatures,
+      });
+    },
+  );
+
   it('rejects Programs whose learning Pilot is enabled', async () => {
     f.findOne.mockResolvedValue({
       ...program,
