@@ -130,4 +130,39 @@ describe('server Pilot call admission', () => {
     expect(log).toHaveBeenCalledWith('PERSONAL_LEARNING_CALL_SETTLEMENT_FAILED');
     expect(fake.admit).toHaveBeenCalledOnce();
   });
+
+  it('uses the approved test Program only for the explicitly named production enrollment', async () => {
+    const enrollment = '00000000-0000-4000-8000-000000000005';
+    const program = '00000000-0000-4000-8000-000000000006';
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID', enrollment);
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID', program);
+    vi.stubEnv(
+      'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+      new Date(Date.now() - 1_000).toISOString(),
+    );
+    const target = {
+      ...input,
+      actor: { ...input.actor, scope: { ...input.actor.scope, programEnrollmentId: enrollment } },
+    };
+    await admitPersonalLearningCall(target);
+    expect(fake.admit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        policy: { ...policy, provider: 'openai', serviceProgramId: program },
+      }),
+    );
+    await admitPersonalLearningCall(input);
+    expect(fake.admit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        policy: { ...policy, provider: 'openai' },
+      }),
+    );
+    vi.stubEnv(
+      'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+      new Date(Date.now() - 90_000_000).toISOString(),
+    );
+    await expect(admitPersonalLearningCall(target)).rejects.toMatchObject({ retryable: false });
+    expect(fake.admit).toHaveBeenCalledTimes(2);
+  });
 });

@@ -104,6 +104,7 @@ export function readManaberuProductionEvaluation(
   environment: Readonly<Record<string, string | undefined>>,
   now: Date,
   serviceProgramId: string,
+  programEnrollmentId?: string,
 ) {
   if (environment['APP_ENV'] !== 'production' || environment['VERCEL_ENV'] !== 'production')
     return null;
@@ -116,6 +117,17 @@ export function readManaberuProductionEvaluation(
   )
     throw new ApplicationError('CONFIGURATION_ERROR', 'production evaluation program unavailable');
   if (target.toLowerCase() !== serviceProgramId.toLowerCase()) return null;
+  const enrollment = environment['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID'];
+  if (enrollment !== undefined) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(enrollment)
+    )
+      throw new ApplicationError(
+        'CONFIGURATION_ERROR',
+        'production evaluation enrollment unavailable',
+      );
+    if (enrollment.toLowerCase() !== programEnrollmentId?.toLowerCase()) return null;
+  }
 
   const startedAt = new Date(start ?? '');
   const elapsed = now.getTime() - startedAt.getTime();

@@ -2,6 +2,7 @@ import 'server-only';
 import { getServerEnvironment } from '@bunshin/config';
 import {
   parsePersonalLearningCallAdmissionPolicy,
+  readManaberuProductionEvaluation,
   TrainingAnswerEvaluationJobError,
   type PersonalLearningActor,
 } from '@bunshin/application';
@@ -48,11 +49,32 @@ export async function admitPersonalLearningCall(input: {
   } catch {
     throw denied('INVALID_POLICY_JSON');
   }
-  const policy = parsePersonalLearningCallAdmissionPolicy(value);
-  if (!policy) throw denied('POLICY_UNAVAILABLE');
-  if (policy.model !== input.model || input.provider !== (policy.provider ?? 'openai'))
+  const basePolicy = parsePersonalLearningCallAdmissionPolicy(value);
+  if (!basePolicy) throw denied('POLICY_UNAVAILABLE');
+  if (basePolicy.model !== input.model || input.provider !== (basePolicy.provider ?? 'openai'))
     throw denied('PROVIDER_OR_MODEL_MISMATCH');
   if (!personalLearningPilotEnabled()) throw denied('PILOT_DISABLED');
+  let policy = basePolicy;
+  const { programEnrollmentId } = input.actor.scope;
+  const testEnrollment = process.env['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID'];
+  const testProgram = process.env['MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID'];
+  if (testEnrollment?.toLowerCase() === programEnrollmentId.toLowerCase()) {
+    if (!testProgram) throw denied('EVALUATION_SCOPE_UNAVAILABLE');
+    try {
+      const evaluation = readManaberuProductionEvaluation(
+        process.env,
+        new Date(),
+        testProgram,
+        programEnrollmentId,
+      );
+      if (evaluation) {
+        // The repository still matches workspace, group, actual Program, and job lease.
+        policy = { ...basePolicy, serviceProgramId: testProgram };
+      }
+    } catch (error) {
+      throw denied('EVALUATION_WINDOW_CLOSED', error);
+    }
+  }
   const db = await import('@bunshin/database');
   const repo = new db.PrismaPersonalLearningCallAdmission(db.prisma);
   const environment = {

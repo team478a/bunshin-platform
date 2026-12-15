@@ -87,6 +87,22 @@ describe('Pilot admission policy', () => {
       startedAt: new Date(start),
     });
     expect(readManaberuProductionEvaluation(environment, expired, policy.groupId)).toBeNull();
+    const enrollment = '00000000-0000-4000-8000-000000000004';
+    const enrollmentEnvironment = {
+      ...environment,
+      MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID: enrollment,
+    };
+    expect(
+      readManaberuProductionEvaluation(enrollmentEnvironment, during, program, enrollment),
+    ).toEqual({
+      startedAt: new Date(start),
+    });
+    expect(
+      readManaberuProductionEvaluation(enrollmentEnvironment, expired, program, policy.groupId),
+    ).toBeNull();
+    expect(() =>
+      readManaberuProductionEvaluation(enrollmentEnvironment, expired, program, enrollment),
+    ).toThrow('production evaluation authorization unavailable');
     expect(
       readManaberuProductionEvaluation({ ...environment, VERCEL_ENV: 'preview' }, during, program),
     ).toBeNull();

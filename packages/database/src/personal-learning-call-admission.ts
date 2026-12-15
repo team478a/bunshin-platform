@@ -80,6 +80,7 @@ export class PrismaPersonalLearningCallAdmission extends PrismaPersonalLearningA
         throw new ApplicationError('CONFLICT', 'pilot call attempt already admitted');
       const reservation = await reserveLearningProgramBudget(tx, {
         policy,
+        programEnrollmentId: s.programEnrollmentId,
         provider: input.provider,
         pricingRegistry: input.pricingRegistry,
         occurredAt: clock.now,
