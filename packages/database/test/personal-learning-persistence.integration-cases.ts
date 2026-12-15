@@ -41,6 +41,7 @@ import { PrismaPersonalLearningRequestRepository } from '../src/personal-learnin
 import { PrismaPersonalLearningTextOperationRepository } from '../src/personal-learning-text-operation';
 import { PrismaLearningCandidateRepository } from '../src/personal-learning-lesson-candidate';
 import { PrismaPersonalLearningPracticeRepository } from '../src/personal-learning-practice';
+import { PrismaPersonalLearningTopicRepository } from '../src/personal-learning-d';
 import { PrismaPersonalLearningConversationRepository } from '../src/personal-learning-conversation';
 import { PrismaPracticeSupportRepository } from '../src/personal-learning-practice-support';
 import { PrismaTrainingRetentionExecutionRepository } from '../src/training-retention-execution';
@@ -1247,6 +1248,85 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(assignment).toMatchObject({ status: 'STARTED', completedAt: null });
       expect(await client.trainingMissionAnswer.count()).toBe(0);
       expect(await client.learningDefinitionApproval.count()).toBe(0);
+    });
+    it('starts a second topic while the migrated first practice stays active', async () => {
+      const f = await dynamicPracticeFixture('EXTERNAL');
+      const firstPractice = await f.practice.startPractice(f.start);
+      const program = await client.serviceProgram.findUniqueOrThrow({
+        where: { id: f.enrollment.serviceProgramId },
+      });
+      const settings = program.settings as { personalLearningPilot: Prisma.JsonObject };
+      await client.serviceProgram.update({
+        where: { id: program.id },
+        data: {
+          settings: {
+            ...settings,
+            personalLearningPilot: {
+              ...settings.personalLearningPilot,
+              learningFeatures: {
+                conversation: false,
+                multiTopic: true,
+                lineLearning: false,
+                extendedScope: false,
+              },
+            },
+          },
+        },
+      });
+      const topics = new PrismaPersonalLearningTopicRepository(client);
+      const first = await topics.create(f.scope, { title: '最初のテーマ' });
+      const second = await topics.create(f.scope, { title: 'スマートフォンの練習' });
+      if (first.outcome !== 'CREATED' || second.outcome !== 'CREATED')
+        throw new Error('topic fixture creation failed');
+      const firstActor = { ...f.actor, topicId: first.topic.id };
+      const actor = { ...f.actor, topicId: second.topic.id };
+
+      expect((await f.practice.readPractice(firstActor)).current?.assignmentId).toBe(
+        firstPractice.assignmentId,
+      );
+      expect((await f.practice.readPractice(actor)).current).toBeNull();
+      const request = await f.requests.saveRequest({
+        ...actor,
+        content: { ...requestContent, deviceType: 'SMARTPHONE', toolDescription: 'ChatGPT' },
+        expectedRevision: 0,
+        idempotencyKey: randomUUID(),
+      });
+      const operation = {
+        ...f.operation,
+        actor,
+        requestId: request.id,
+        expectedRequestRevision: request.revision,
+        operationId: randomUUID(),
+      };
+      const permit = await f.repo.admit(operation);
+      await f.repo.record({ operation, permit, measurement: f.measurement, requestFinished: true });
+      const candidate = await f.candidates.save({
+        ...f.input,
+        actor,
+        request,
+        usageKey: `personal-learning-operation:${permit.operationHash}`,
+      });
+      const start = {
+        actor,
+        requestId: request.id,
+        requestRevision: request.revision,
+        candidateId: candidate.id,
+      };
+      await f.candidates.confirm(start);
+      await expect(f.practice.startPractice({ ...start, actor: firstActor })).rejects.toMatchObject(
+        {
+          code: 'CONFLICT',
+        },
+      );
+      const current = await f.practice.startPractice(start);
+      expect(await f.practice.startPractice(start)).toEqual(current);
+      expect(current.assignmentId).not.toBe(firstPractice.assignmentId);
+      expect((await f.practice.readPractice(firstActor)).current?.assignmentId).toBe(
+        firstPractice.assignmentId,
+      );
+      expect((await f.practice.readPractice(actor)).current?.assignmentId).toBe(
+        current.assignmentId,
+      );
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
       const f = await dynamicPracticeFixture('EXTERNAL', true);

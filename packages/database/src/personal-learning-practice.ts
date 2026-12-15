@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { ApplicationError } from '@bunshin/shared';
 import {
   LEARNING_CANDIDATE_POLICY,
@@ -854,7 +854,8 @@ export class PrismaPersonalLearningPracticeRepository
         !isManaberuSimpleLessonPrompt(candidate.promptVersion)
       )
         return conflict();
-      // Never switch an executing plan or unfinished assignment implicitly.
+      // An unfinished practice in another topic does not replace or block this topic.
+      // Legacy and other assignment types still block a new practice enrollment-wide.
       if (
         (await tx.programMissionAssignment.count({
           where: {
@@ -862,6 +863,25 @@ export class PrismaPersonalLearningPracticeRepository
             groupId: s.groupId,
             programEnrollmentId: s.programEnrollmentId,
             status: { in: ['PRESENTED', 'STARTED'] },
+            ...(actor.topicId
+              ? {
+                  OR: [
+                    { ruleVersion: { not: PERSONAL_LEARNING_PRACTICE_VERSION } },
+                    {
+                      displaySnapshot: {
+                        path: ['dynamicPractice', 'topicId'],
+                        equals: Prisma.AnyNull,
+                      },
+                    },
+                    {
+                      displaySnapshot: {
+                        path: ['dynamicPractice', 'topicId'],
+                        equals: actor.topicId,
+                      },
+                    },
+                  ],
+                }
+              : {}),
           },
         })) ||
         (await tx.personalLearningPlanRevision.count({
