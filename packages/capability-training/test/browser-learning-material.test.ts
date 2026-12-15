@@ -25,7 +25,7 @@ describe('browser learning materials', () => {
     const wish = { originalText: 'Googleスプレッドシートで先頭行を固定したい', deviceType: 'PC' };
     expect(learningOperationMaterialDecision(wish)).toEqual({
       kind: 'illustrated-reference',
-      reason: 'external-operation-unverified',
+      reason: 'manual-operation-verified',
       url: 'https://support.google.com/docs/answer/9060449?hl=ja',
     });
     expect(

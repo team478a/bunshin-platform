@@ -46,7 +46,7 @@ export function learningOperationMaterialDecision(request: {
   )
     return {
       kind: 'illustrated-reference' as const,
-      reason: 'external-operation-unverified' as const,
+      reason: 'manual-operation-verified' as const,
       url: 'https://support.google.com/docs/answer/9060449?hl=ja',
     };
   if (

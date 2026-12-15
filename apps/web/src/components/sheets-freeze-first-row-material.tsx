@@ -9,21 +9,21 @@ export function SheetsFreezeFirstRowMaterial({ sourceUrl }: { sourceUrl: string 
   return (
     <section className={styles.step} aria-labelledby="sheets-freeze-title">
       <h2 id="sheets-freeze-title">Google スプレッドシートで先頭行を固定する</h2>
-      <p>パソコン向け。画像は操作結果の模式図です。</p>
+      <p>パソコン向け。架空の案件一覧を使い、実際の画面で操作を確認しました（2026年12月15日）。</p>
       <ol>
-        <li>練習用のシートで1行目の行番号を選びます。</li>
-        <li>［表示］→［固定］を開き、固定する行数を1行にします。</li>
+        <li>練習用のシートを開きます。</li>
+        <li>［表示］→［固定］→［1 行］を選びます。</li>
         <li>下へスクロールし、見出しが画面の上部に残ることを確かめます。</li>
       </ol>
       <div className={styles.images}>
         {images.map(({ file, caption, alt }) => {
-          const src = `/learning-materials/sheets-freeze-first-row/${file}.png`;
+          const src = `/learning-materials/sheets-freeze-first-row/${file}.jpg`;
           return (
             <figure key={file}>
               <a href={src} target="_blank" rel="noopener noreferrer">
-                <img src={src} width={820} height={364} alt={alt} />
+                <img src={src} width={349} height={186} alt={alt} />
               </a>
-              <figcaption>{caption}の模式図 · 画像を開いて拡大</figcaption>
+              <figcaption>{caption}の画面 · 画像を開く</figcaption>
             </figure>
           );
         })}
