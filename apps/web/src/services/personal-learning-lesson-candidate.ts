@@ -25,6 +25,7 @@ import {
 import { learningProposalPolicy } from '../providers/learning-proposal-policy';
 import { resolvePersonalLearningOfferContext } from './personal-learning-extended-scope';
 import { loadPersonalLearningToolFeatureContext } from './personal-learning-tool-feature-context';
+import { isolatedEvaluationAdmission } from './manaberu-isolated-evaluation';
 
 function lessonAdmission(actor: PersonalLearningActor) {
   try {
@@ -32,9 +33,10 @@ function lessonAdmission(actor: PersonalLearningActor) {
       process.env['PERSONAL_LEARNING_LESSON_ADMISSION'] ?? 'null',
     );
     const evaluation = readManaberuStagingEvaluation(process.env, new Date());
-    const policy = evaluation
+    const base = evaluation
       ? { ...evaluation.policy, lessonOutput: 'INTERACTIVE_V1' as const }
       : parsePersonalLearningCallAdmissionPolicy(configuration);
+    const policy = isolatedEvaluationAdmission(actor.scope, base, 'LESSON') ?? base;
     return policy?.workspaceId === actor.scope.workspaceId && policy.groupId === actor.scope.groupId
       ? policy
       : null;

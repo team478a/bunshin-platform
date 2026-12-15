@@ -86,6 +86,7 @@ export class PrismaPersonalLearningPilotOperations {
     private readonly authority: PersonalLearningPreparationAuthority,
     private readonly guard: Guard,
     private readonly admission?: PersonalLearningCallAdmissionPolicy,
+    private readonly evaluationEnrollmentId?: string,
   ) {}
   private async authorized<T>(
     actorUserId: string,
@@ -562,6 +563,10 @@ export class PrismaPersonalLearningPilotOperations {
             const active = seats.filter((s) => !s.revokedAt);
             if (
               !active.length ||
+              (this.evaluationEnrollmentId !== undefined &&
+                (mode !== 'DYNAMIC_V1' ||
+                  active.length !== 1 ||
+                  active[0]?.programEnrollmentId !== this.evaluationEnrollmentId)) ||
               active.length > policy.internalParticipantCap ||
               seats.some((s) => s.kind !== 'INTERNAL') ||
               (await tx.personalLearningCallAdmission.count({ where: { ...a, settledAt: null } }))

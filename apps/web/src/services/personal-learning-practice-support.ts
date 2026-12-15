@@ -20,6 +20,7 @@ import {
   learningSupportPromptVersion,
 } from '../providers/openai-learning-support';
 import { resolvePersonalLearningOfferContext } from './personal-learning-extended-scope';
+import { isolatedEvaluationAdmission } from './manaberu-isolated-evaluation';
 
 export async function requestPracticeSupport(command: PracticeSupportCommand) {
   validatePracticeSupportCommand(command);
@@ -41,7 +42,8 @@ export async function requestPracticeSupport(command: PracticeSupportCommand) {
     } catch {
       throw new ApplicationError('CONFIGURATION_ERROR', 'support admission unavailable');
     }
-    const policy = parsePersonalLearningCallAdmissionPolicy(configuration);
+    const base = parsePersonalLearningCallAdmissionPolicy(configuration);
+    const policy = isolatedEvaluationAdmission(command.actor.scope, base, 'LESSON') ?? base;
     if (
       !policy ||
       policy.workspaceId !== command.actor.scope.workspaceId ||

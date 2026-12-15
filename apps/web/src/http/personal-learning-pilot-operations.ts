@@ -14,7 +14,11 @@ import { currentUserProvider } from '../auth/current-user';
 import { requireSameOrigin } from '../auth/request-security';
 import { resolveManagedServiceContext } from '../services/public-service';
 import { resolveOpenAiRuntimeConfiguration } from '../ai/runtime-provider-configuration';
-import { pilotPreparationWritesAllowed } from '../services/personal-learning-program-preparation';
+import {
+  isolatedPilotPreparationAllowed,
+  pilotPreparationWritesAllowed,
+} from '../services/personal-learning-program-preparation';
+import { isolatedEvaluationAdmission } from '../services/manaberu-isolated-evaluation';
 
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
 const denied = () => new ApplicationError('NOT_FOUND', 'pilot operation unavailable');
@@ -40,11 +44,16 @@ const configKeys = [
   'PERSONAL_LEARNING_PILOT',
   'PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT',
   'PERSONAL_LEARNING_CALL_ADMISSION',
+  'PERSONAL_LEARNING_LESSON_ADMISSION',
   'PERSONAL_LEARNING_AI_PRICING',
   'PERSONAL_LEARNING_DEFINITION_ADMIN',
   'PERSONAL_LEARNING_PROFILE_PREPARATION',
   'PERSONAL_LEARNING_PARTICIPANT_PREPARATION',
   'MANABERU_ISOLATED_PREPARATION_PROGRAM_ID',
+  'MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID',
+  'MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID',
+  'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+  'VERCEL_ENV',
 ] as const;
 
 export async function personalLearningPilotOperationsResponse(
@@ -82,6 +91,39 @@ export async function personalLearningPilotOperationsResponse(
     const service = await resolveManagedServiceContext(serviceSlug, actor.userId);
     if (authority.workspaceId !== service.workspaceId || authority.groupId !== service.serviceId)
       throw denied();
+    const isolated = isolatedPilotPreparationAllowed(authority.serviceProgramId);
+    const evaluationEnrollmentId = isolated
+      ? process.env['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID']
+      : undefined;
+    const isolatedStartAdmission = () => {
+      if (!evaluationEnrollmentId) throw denied();
+      const scope = { ...authority, programEnrollmentId: evaluationEnrollmentId };
+      try {
+        const assessment = isolatedEvaluationAdmission(
+          scope,
+          parsePersonalLearningCallAdmissionPolicy(
+            JSON.parse(process.env['PERSONAL_LEARNING_CALL_ADMISSION'] ?? 'null'),
+          ),
+          'ASSESSMENT',
+        );
+        const lesson = isolatedEvaluationAdmission(
+          scope,
+          parsePersonalLearningCallAdmissionPolicy(
+            JSON.parse(process.env['PERSONAL_LEARNING_LESSON_ADMISSION'] ?? 'null'),
+          ),
+          'LESSON',
+        );
+        if (
+          assessment?.provider === 'openai' &&
+          lesson?.provider === 'openai' &&
+          assessment.model === lesson.model
+        )
+          return assessment;
+      } catch {
+        throw denied();
+      }
+      throw denied();
+    };
     const guard = (action: 'READ' | PilotOperation['action']) => {
       const checkedKeys = ['STOP', 'READ'].includes(action) ? configKeys.slice(0, 2) : configKeys;
       if (
@@ -92,12 +134,14 @@ export async function personalLearningPilotOperationsResponse(
       // The emergency stop/read path is deliberately independent of execution/preparation flags.
       if (
         !['STOP', 'READ'].includes(action) &&
-        (action === 'START' || action === 'INITIALIZE'
+        !(action === 'START' && isolated) &&
+        (action === 'INITIALIZE' || action === 'START'
           ? process.env['PERSONAL_LEARNING_PILOT'] === 'true' ||
             process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true'
           : !pilotPreparationWritesAllowed(authority.serviceProgramId))
       )
         throw denied();
+      if (action === 'START' && isolated) isolatedStartAdmission();
       if (
         action === 'START' &&
         [
@@ -144,9 +188,11 @@ export async function personalLearningPilotOperationsResponse(
       if (command.action === 'START') {
         let pricing: unknown;
         try {
-          admission = parsePersonalLearningCallAdmissionPolicy(
-            JSON.parse(process.env['PERSONAL_LEARNING_CALL_ADMISSION'] ?? 'null'),
-          );
+          admission = isolated
+            ? isolatedStartAdmission()
+            : parsePersonalLearningCallAdmissionPolicy(
+                JSON.parse(process.env['PERSONAL_LEARNING_CALL_ADMISSION'] ?? 'null'),
+              );
           pricing = JSON.parse(process.env['PERSONAL_LEARNING_AI_PRICING'] ?? 'null');
         } catch {
           throw denied();
@@ -181,6 +227,7 @@ export async function personalLearningPilotOperationsResponse(
       authority,
       guard,
       admission,
+      evaluationEnrollmentId,
     );
     const data = command ? await repo.change(actor.userId, command) : await repo.read(actor.userId);
     return Response.json({ data, requestId }, { headers });

@@ -64,7 +64,12 @@ export default async function ProgramPreparationPage({
             </p>
           </section>
         )}
-        {programId && operationsAllowed && <PilotOperationsCard serviceSlug={serviceSlug} />}
+        {programId && operationsAllowed && (
+          <PilotOperationsCard
+            serviceSlug={serviceSlug}
+            isolatedEvaluation={isolatedPilotPreparationAllowed(programId)}
+          />
+        )}
         {programId &&
           writesAllowed &&
           service.serviceRole === 'SERVICE_OWNER' &&
