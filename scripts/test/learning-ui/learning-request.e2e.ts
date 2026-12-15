@@ -98,7 +98,10 @@ test('a saved PC wish about freezing the first row shows both source-backed diag
     await browser.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBe(true);
   expect(requests).toHaveLength(1);
-  await browser.evaluate(() => document.getElementById('sheets-freeze-title')?.scrollIntoView());
+  await browser.evaluate(() => {
+    document.getElementById('sheets-freeze-title')?.scrollIntoView();
+    return null;
+  });
   await app.screenshot('sheets-freeze-first-row');
   await wish.fill('Googleスプレッドシートでフィルタを使いたい');
   await expect(title).toBeHidden();
