@@ -379,7 +379,8 @@ export function LearningPracticeCard({
                 )) ||
               ((simpleStart || current.candidate.proposal.interaction) &&
                 evidenceKind === 'TEXT' &&
-                latestSubmission?.content === evidence.trim() &&
+                latestSubmission?.kind === 'TEXT' &&
+                latestSubmission.content === evidence.trim() &&
                 (!quizOptionId || latestSubmission.quizOptionId === quizOptionId))
             }
             onClick={() => void submitEvidence()}
