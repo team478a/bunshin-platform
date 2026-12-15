@@ -295,6 +295,32 @@ export function PersonalLearningPilotCard({
     setUsefulResult(false);
     await reload();
   }
+  function showSubmission(
+    assignmentId: string,
+    submission: NonNullable<TrainingAction['submission']>,
+  ) {
+    setSnapshot((value) =>
+      value?.assignment?.id === assignmentId
+        ? { ...value, assignment: { ...value.assignment, submission } }
+        : value,
+    );
+  }
+
+  async function requestEvaluation(assignmentId: string, savedAnswerId: string) {
+    const result = await api<EvaluationObservation<TrainingEvaluation>>(
+      `${base}/answers/${savedAnswerId}/evaluate`,
+      { idempotencyKey: key(`evaluate_${savedAnswerId}`) },
+    );
+    showSubmission(assignmentId, { answerId: savedAnswerId, evaluationStatus: result.status });
+    setEvaluationView({
+      identity: `${base}/${assignmentId}/${savedAnswerId}`,
+      result,
+      waiting: false,
+      failedRead: false,
+    });
+    setEvaluationRefresh((value) => value + 1);
+  }
+
   async function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     await run(async () => {
@@ -305,36 +331,22 @@ export function PersonalLearningPilotCard({
         setEvaluationRefresh((value) => value + 1);
         return;
       }
-      let submission: NonNullable<TrainingAction['submission']>;
       if (existing) {
-        const result = await api<EvaluationObservation<TrainingEvaluation>>(
-          `${base}/answers/${existing.answerId}/evaluate`,
-          { idempotencyKey: key(`evaluate_${existing.answerId}`) },
-        );
-        submission = { ...existing, evaluationStatus: result.status };
-        setEvaluationView({
-          identity: `${base}/${action.id}/${existing.answerId}`,
-          result,
-          waiting: false,
-          failedRead: false,
-        });
-        setEvaluationRefresh((value) => value + 1);
-      } else {
-        const { answer: saved } = await api<{
-          answer: { id: string; evaluationStatus: typeof submission.evaluationStatus };
-        }>(`${base}/answers`, {
-          missionAssignmentId: action.id,
-          answer,
-          idempotencyKey: key(`answer_${action.id}`),
-        });
-        // Saving queues the evaluation. The returned answer ID is enough to start polling.
-        submission = { answerId: saved.id, evaluationStatus: saved.evaluationStatus };
+        await requestEvaluation(action.id, existing.answerId);
+        return;
       }
-      setSnapshot((value) =>
-        value?.assignment?.id === action.id
-          ? { ...value, assignment: { ...value.assignment, submission } }
-          : value,
-      );
+      const { answer: saved } = await api<{
+        answer: {
+          id: string;
+          evaluationStatus: EvaluationObservation<TrainingEvaluation>['status'];
+        };
+      }>(`${base}/answers`, {
+        missionAssignmentId: action.id,
+        answer,
+        idempotencyKey: key(`answer_${action.id}`),
+      });
+      // Saving queues the evaluation. The returned answer ID is enough to start polling.
+      showSubmission(action.id, { answerId: saved.id, evaluationStatus: saved.evaluationStatus });
     });
   }
   async function interaction(interactionType: TrainingInteractionType) {
@@ -383,7 +395,8 @@ export function PersonalLearningPilotCard({
                 : '回答の評価を確認しています。画面を閉じても、戻ると結果を確認できます。'}
         </p>
       ) : null}
-      {answerId &&
+      {action &&
+      answerId &&
       !evaluation &&
       !planCompleted &&
       observed?.waiting &&
@@ -392,7 +405,7 @@ export function PersonalLearningPilotCard({
           type="button"
           className="button button--secondary button--full"
           disabled={busy}
-          onClick={() => void run(() => requestEvaluation(answerId))}
+          onClick={() => void run(() => requestEvaluation(action.id, answerId))}
         >
           保存済みの回答の評価を再開する
         </button>
