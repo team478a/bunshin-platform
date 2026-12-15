@@ -37,6 +37,19 @@ export function learningOperationMaterialDecision(request: {
   const goal = request.originalText.normalize('NFKC');
   const tool = request.toolDescription?.normalize('NFKC') ?? '';
   if (
+    (request.deviceType === 'PC' || request.deviceType === 'BOTH') &&
+    /google\s*(?:スプレッドシート|sheets)/i.test(`${goal} ${tool}`) &&
+    /(?:先頭(?:の)?1?行|最上行|(?<!\d)1行目)(?:だけ)?(?:を|の)?(?:画面(?:の)?上部に)?固定/.test(
+      goal,
+    ) &&
+    !/固定(?:の|を)?解除|固定しない/.test(goal)
+  )
+    return {
+      kind: 'illustrated-reference' as const,
+      reason: 'external-operation-unverified' as const,
+      url: 'https://support.google.com/docs/answer/9060449?hl=ja',
+    };
+  if (
     /chat\s*gpt/i.test(`${goal} ${tool}`) &&
     /基本|初めて|使い方|操作|質問|会話|チャット/.test(goal)
   ) {
