@@ -57,7 +57,7 @@ function parseRequest(body: string | null | undefined): RequestBody {
   };
 }
 
-test('a saved PC wish about freezing the first row shows both source-backed diagrams', async ({
+test('a saved PC wish about freezing the first row shows both screenshots', async ({
   app,
   screen,
   browser,
@@ -79,7 +79,7 @@ test('a saved PC wish about freezing the first row shows both source-backed diag
   await expect(title).toBeHidden();
   await screen.getByRole('button', 'この内容で始める').tap();
   await expect(title).toBeVisible();
-  await expect(screen.getByText('パソコン向け。画像は操作結果の模式図です。')).toBeVisible();
+  await expect(screen.getByText(/実際の画面で操作を確認しました/)).toBeVisible();
   await expect(screen.getByRole('link', 'Google公式の操作手順')).toBeVisible();
   await expect
     .poll(() =>
@@ -88,6 +88,7 @@ test('a saved PC wish about freezing the first row shows both source-backed diag
           [...document.images].filter(
             (img) =>
               img.src.includes('/learning-materials/sheets-freeze-first-row/') &&
+              img.src.endsWith('.jpg') &&
               img.complete &&
               img.naturalWidth > 0,
           ).length,
