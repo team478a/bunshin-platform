@@ -39,7 +39,7 @@ describe('stopped dedicated Program preparation UI', () => {
     (flag) => {
       vi.stubEnv(flag, 'true');
       expect(programPreparationTarget({ workspaceId: id, serviceId: group })).toBe(program);
-      expect(pilotPreparationWritesAllowed()).toBe(false);
+      expect(pilotPreparationWritesAllowed(program)).toBe(false);
     },
   );
   it('refuses absent, malformed or extra authority and disabled operation flag', () => {

@@ -50,8 +50,13 @@ export function InternalPreparationCard({
         if (!Array.isArray(choices)) throw new Error('invalid participant list');
         setParticipants(
           choices.filter(
-            (member): member is { id: string; name: string } =>
-              member && typeof member.id === 'string' && typeof member.name === 'string',
+            (member: unknown): member is { id: string; name: string } =>
+              typeof member === 'object' &&
+              member !== null &&
+              'id' in member &&
+              typeof member.id === 'string' &&
+              'name' in member &&
+              typeof member.name === 'string',
           ),
         );
         if (!selected) {
