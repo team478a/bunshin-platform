@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as BrowserLearningMaterialService from '../src/services/browser-learning-material';
 
 const mocks = vi.hoisted(() => ({
+  env: vi.fn(),
   resolveActor: vi.fn(),
   readMaterial: vi.fn(),
   readImage: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
+vi.mock('@bunshin/config', () => ({ getServerEnvironment: mocks.env }));
 vi.mock('../src/services/browser-learning-material', async (original) => ({
   ...(await original<typeof BrowserLearningMaterialService>()),
   browserLearningMaterialActor: mocks.resolveActor,
@@ -22,6 +24,10 @@ vi.mock('@bunshin/database', () => ({
 }));
 
 import { safeLineAuthReturnPath } from '../src/auth/line-return';
+import {
+  allowsVerifiedOperationMaterials,
+  browserLearningProgram,
+} from '../src/services/browser-learning-material';
 import { GET } from '../app/s/[serviceSlug]/programs/[programEnrollmentId]/learning-request/browser-material/image/route';
 import MaterialPage from '../app/s/[serviceSlug]/programs/[programEnrollmentId]/learning-request/browser-material/page';
 
@@ -52,6 +58,45 @@ describe('illustrated lessons in the personal learning page', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.resolveActor.mockResolvedValue(actor);
+  });
+
+  it('allows verified screenshots for opted-in production learners while keeping browser jobs in development', () => {
+    mocks.env.mockReturnValue({ APP_ENV: 'production' });
+    const pilot = {
+      enabled: true,
+      learningMode: 'DYNAMIC_V1',
+      enrollmentIds: [params.programEnrollmentId],
+      learningFeatures: {
+        conversation: false,
+        multiTopic: false,
+        lineLearning: false,
+        extendedScope: false,
+        browserMaterials: true,
+      },
+    };
+    const settings = {
+      moduleKey: 'AI_TRAINING_V1',
+      personalLearningPilot: pilot,
+      trainingOperations: { notificationsEnabled: false, postponedReminderEnabled: false },
+    };
+    expect(allowsVerifiedOperationMaterials(settings, params.programEnrollmentId)).toBe(true);
+    expect(browserLearningProgram(settings, params.programEnrollmentId)).toBe(false);
+    expect(allowsVerifiedOperationMaterials(settings, material)).toBe(false);
+    expect(
+      allowsVerifiedOperationMaterials(
+        { ...settings, personalLearningPilot: { ...pilot, learningFeatures: undefined } },
+        params.programEnrollmentId,
+      ),
+    ).toBe(false);
+    expect(
+      allowsVerifiedOperationMaterials(
+        { ...settings, learningOfferPolicy: 'SIDE_HUSTLE_V1' },
+        params.programEnrollmentId,
+      ),
+    ).toBe(false);
+
+    mocks.env.mockReturnValue({ APP_ENV: 'development' });
+    expect(browserLearningProgram(settings, params.programEnrollmentId)).toBe(true);
   });
 
   it('preserves an approved topic return path for sign-in', () => {

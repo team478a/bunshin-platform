@@ -2,6 +2,7 @@ import design from '../../../../../../src/components/manaberu-learner.module.css
 import { MANABERU_SERVICE_SLUG } from '../../../../../../src/services/service-auth-brand';
 import { notFound, redirect } from 'next/navigation';
 import {
+  allowsVerifiedOperationMaterials,
   browserLearningProgram,
   learningMaterialPath,
 } from '../../../../../../src/services/browser-learning-material';
@@ -127,6 +128,10 @@ export default async function Page({
     ) : null;
     const simpleStart =
       dynamicProgram && !sideHustleProgram && serviceSlug === MANABERU_SERVICE_SLUG;
+    const verifiedOperationMaterials = allowsVerifiedOperationMaterials(
+      program?.settings,
+      programEnrollmentId,
+    );
     const multiTopic = personalLearningFeatureEnabled(program?.settings, 'multiTopic');
     const pagePath = `/s/${serviceSlug}/programs/${programEnrollmentId}/learning-request`;
     const topicEndpoint = `/api/services/${serviceSlug}/ai-training/enrollments/${programEnrollmentId}/topics`;
@@ -244,6 +249,7 @@ export default async function Page({
           <PersonalLearningRequestCard
             dynamicMode
             simpleStart
+            verifiedOperationMaterials={verifiedOperationMaterials}
             firstTopicEndpoint={topicEndpoint}
             initial={null}
             endpoint={intake}
@@ -300,6 +306,7 @@ export default async function Page({
           />
         )}
         <PersonalLearningRequestCard
+          verifiedOperationMaterials={verifiedOperationMaterials}
           browserMaterialHref={
             browserLearningProgram(program?.settings, programEnrollmentId)
               ? learningMaterialPath(serviceSlug, programEnrollmentId, input.topicId)
