@@ -6,6 +6,7 @@ const f = vi.hoisted(() => ({
   read: vi.fn(),
   participants: vi.fn(),
   member: vi.fn(),
+  memberList: vi.fn(),
   enrollment: vi.fn(),
   offerings: vi.fn(),
 }));
@@ -16,7 +17,7 @@ vi.mock('../src/auth/current-user', () => ({
 vi.mock('../src/services/public-service', () => ({ resolveManagedServiceContext: f.service }));
 vi.mock('@bunshin/database', () => ({
   prisma: {
-    groupMembership: { findFirst: f.member },
+    groupMembership: { findFirst: f.member, findMany: f.memberList },
     programEnrollment: { findFirst: f.enrollment },
     programOffering: { findMany: f.offerings },
   },
@@ -80,6 +81,38 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 describe('own internal preparation read projection', () => {
+  it('lists and reads only the chosen active participant in isolated production preparation', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('PERSONAL_LEARNING_PILOT', 'true');
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', authority.serviceProgramId);
+    f.memberList.mockResolvedValue([{ id: enrollment, user: { displayName: '検証受講者' } }]);
+    const selected = (id: string) =>
+      new Request('https://example.test/api?groupMembershipId=' + id);
+    expect((await response(selected(actor), 'test')).status).toBe(404);
+    expect(f.enrollment).not.toHaveBeenCalled();
+    const result = await response(selected(enrollment), 'test');
+    expect(result.status).toBe(200);
+    expect((await result.json()).data).toMatchObject({
+      groupMembershipId: enrollment,
+      selectable: [{ id: enrollment, name: '検証受講者' }],
+    });
+    expect(f.memberList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          workspaceId: authority.workspaceId,
+          groupId: authority.groupId,
+          status: 'ACTIVE',
+          serviceRole: 'PARTICIPANT',
+        }),
+      }),
+    );
+    expect(f.enrollment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { ...authority, groupMembershipId: enrollment },
+      }),
+    );
+  });
+
   it('returns only own IDs, not other participants or personal data, with no write method', async () => {
     const result = await response(req(), 'test');
     expect(result.status).toBe(200);

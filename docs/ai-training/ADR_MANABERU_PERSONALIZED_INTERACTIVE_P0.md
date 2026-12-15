@@ -25,3 +25,9 @@
 公開研修の回答評価だけを実証する場合は、同じ２項目に加え `MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID` に架空受講者の Enrollment ID を指定する。この枠では既存の `PERSONAL_LEARNING_CALL_ADMISSION` の Workspace、Group、Provider、モデル、日次上限を引き継ぎ、実証対象の Program ID で受講枠と評価ジョブを再照合する。24時間・5ドルの判定は対象の Enrollment に適用し、原価の合計は既存台帳で同じ Program の予約も含めて保守的に計算する。他の受講枠は従来の許可設定を使う。終了後は３つの実証設定を取り除く。
 
 実Provider別の実動作、用意していない職種の内容品質、スマートフォン実機、工程ごとの生成時間と原価は、承認済み検証環境で独立評価する。出力契約・計算・正答・復習時の場面変更を機械検証する。業務上の正確性と学習効果は、出力自身の説明だけでは認定しない。 [独立評価手順](https://github.com/team478a/lumiq-research/pull/163)
+
+## 本番での専用研修の準備
+
+非公開の検証サービスを用意し、既存の `PERSONAL_LEARNING_PRODUCTION_PREPARATION` をその Workspace・Service・Program に限定する。Vercel Production で `MANABERU_ISOLATED_PREPARATION_PROGRAM_ID` が同じ Program ID を指定したときに限り、既存研修の運用中にも、検証 Program の停止状態での作成と内部受講枠の準備を行える。内部受講枠の準備には既存の `PERSONAL_LEARNING_PARTICIPANT_PREPARATION` を使用する。
+
+サービス所有者は、同じ検証サービスに参加済みの一般参加者を選ぶ。既存の認可、参加者数制限、状態照合、操作監査を適用する。研修開始と実 AI の使用には、既存の開始判定、Provider・モデル確認、対象 Program の原価予約と上記の実証時間帯を適用する。

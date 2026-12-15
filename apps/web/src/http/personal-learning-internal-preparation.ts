@@ -1,9 +1,13 @@
 import 'server-only';
 import { ApplicationError, toApiError } from '@bunshin/shared';
 import { requestIdFromHeader } from '@bunshin/observability';
+import { z } from 'zod';
 import { currentUserProvider } from '../auth/current-user';
 import { resolveManagedServiceContext } from '../services/public-service';
-import { programPreparationTarget } from '../services/personal-learning-program-preparation';
+import {
+  isolatedPilotPreparationAllowed,
+  programPreparationTarget,
+} from '../services/personal-learning-program-preparation';
 import {
   personalLearningPreparationAccess,
   recheckPersonalLearningPreparationAccess,
@@ -16,7 +20,13 @@ export async function personalLearningInternalPreparationResponse(request: Reque
   try {
     if (request.method !== 'GET')
       return Response.json({ requestId }, { status: 405, headers: { ...headers, allow: 'GET' } });
-    if (new URL(request.url).search)
+    const query = new URL(request.url).searchParams;
+    const selected = query.get('groupMembershipId');
+    if (
+      [...query.keys()].some((key) => key !== 'groupMembershipId') ||
+      query.getAll('groupMembershipId').length > 1 ||
+      (selected !== null && !z.uuid().safeParse(selected).success)
+    )
       throw new ApplicationError('VALIDATION_ERROR', 'query not accepted');
     const actor = await (await currentUserProvider()).getCurrentUser();
     if (!actor) throw new ApplicationError('UNAUTHENTICATED', 'session required');
@@ -26,6 +36,9 @@ export async function personalLearningInternalPreparationResponse(request: Reque
     );
     if (!authority || programPreparationTarget(service) !== authority.serviceProgramId)
       throw new ApplicationError('NOT_FOUND', 'preparation unavailable');
+    const allowSelection = isolatedPilotPreparationAllowed(authority.serviceProgramId);
+    if (selected && !allowSelection)
+      throw new ApplicationError('VALIDATION_ERROR', 'query not accepted');
     const db = await import('@bunshin/database');
     const operation = await new db.PrismaPersonalLearningPilotOperations(
       db.prisma,
@@ -43,7 +56,7 @@ export async function personalLearningInternalPreparationResponse(request: Reque
       db.prisma,
       authority,
     ).read(actor.userId);
-    const membership = await db.prisma.groupMembership.findFirst({
+    const owner = await db.prisma.groupMembership.findFirst({
       where: {
         workspaceId: authority.workspaceId,
         groupId: authority.groupId,
@@ -53,9 +66,25 @@ export async function personalLearningInternalPreparationResponse(request: Reque
       },
       select: { id: true },
     });
-    if (!membership) throw new ApplicationError('NOT_FOUND', 'owner preparation unavailable');
+    if (!owner) throw new ApplicationError('NOT_FOUND', 'owner preparation unavailable');
+    const selectable = allowSelection
+      ? await db.prisma.groupMembership.findMany({
+          where: {
+            workspaceId: authority.workspaceId,
+            groupId: authority.groupId,
+            status: 'ACTIVE',
+            serviceRole: 'PARTICIPANT',
+            user: { status: 'ACTIVE' },
+          },
+          select: { id: true, user: { select: { displayName: true } } },
+          orderBy: { id: 'asc' },
+        })
+      : [];
+    if (selected && !selectable.some(({ id }) => id === selected))
+      throw new ApplicationError('NOT_FOUND', 'participant preparation unavailable');
+    const membershipId = selected ?? owner.id;
     const enrollment = await db.prisma.programEnrollment.findFirst({
-      where: { ...authority, groupMembershipId: membership.id },
+      where: { ...authority, groupMembershipId: membershipId },
       select: { id: true, status: true, supportMode: true, startsAt: true, endsAt: true },
     });
     const now = new Date();
@@ -87,7 +116,10 @@ export async function personalLearningInternalPreparationResponse(request: Reque
         data: {
           operation,
           policy: participants.policy,
-          groupMembershipId: membership.id,
+          groupMembershipId: membershipId,
+          ...(allowSelection
+            ? { selectable: selectable.map(({ id, user }) => ({ id, name: user.displayName })) }
+            : {}),
           programOfferingId: eligible.length === 1 ? eligible[0]!.id : null,
           programEnrollmentId: enrollment?.id ?? null,
           enrollmentReady:
