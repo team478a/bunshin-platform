@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { currentUserProvider } from '../../../../../../src/auth/current-user';
 import { resolveManagedServiceContext } from '../../../../../../src/services/public-service';
 import {
+  isolatedPilotPreparationAllowed,
   pilotPreparationWritesAllowed,
   programPreparationTarget,
 } from '../../../../../../src/services/personal-learning-program-preparation';
@@ -26,7 +27,7 @@ export default async function ProgramPreparationPage({
   const service = await resolveManagedServiceContext(serviceSlug, actor.userId).catch(() => null);
   if (!service) notFound();
   const programId = programPreparationTarget(service);
-  const writesAllowed = pilotPreparationWritesAllowed();
+  const writesAllowed = !!programId && pilotPreparationWritesAllowed(programId);
   const operationsAllowed = ['SERVICE_OWNER', 'SERVICE_ADMIN'].includes(service.serviceRole);
   return (
     <PublicShell showPlatformBrand={false}>
@@ -68,7 +69,10 @@ export default async function ProgramPreparationPage({
           writesAllowed &&
           service.serviceRole === 'SERVICE_OWNER' &&
           process.env['PERSONAL_LEARNING_PARTICIPANT_PREPARATION'] === 'true' && (
-            <InternalPreparationCard serviceSlug={serviceSlug} />
+            <InternalPreparationCard
+              serviceSlug={serviceSlug}
+              allowParticipantSelection={isolatedPilotPreparationAllowed(programId)}
+            />
           )}
         {programId &&
           writesAllowed &&

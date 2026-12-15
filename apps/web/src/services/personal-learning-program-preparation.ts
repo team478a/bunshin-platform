@@ -25,10 +25,19 @@ export function programPreparationTarget(service: { workspaceId: string; service
   return authority.serviceProgramId;
 }
 
-/** Hide non-emergency mutations while execution flags are active; READ/STOP remain available. */
-export function pilotPreparationWritesAllowed() {
+export function isolatedPilotPreparationAllowed(programId: string) {
   return (
-    process.env['PERSONAL_LEARNING_PILOT'] !== 'true' &&
-    process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] !== 'true'
+    getServerEnvironment().APP_ENV === 'production' &&
+    process.env['VERCEL_ENV'] === 'production' &&
+    process.env['MANABERU_ISOLATED_PREPARATION_PROGRAM_ID'] === programId
+  );
+}
+
+/** Only an explicitly isolated production Program may be prepared while other Pilots run. */
+export function pilotPreparationWritesAllowed(programId: string) {
+  return (
+    isolatedPilotPreparationAllowed(programId) ||
+    (process.env['PERSONAL_LEARNING_PILOT'] !== 'true' &&
+      process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] !== 'true')
   );
 }

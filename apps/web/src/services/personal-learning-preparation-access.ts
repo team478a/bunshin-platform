@@ -5,6 +5,7 @@ import {
   type PersonalLearningPreparationAuthority,
 } from '@bunshin/application';
 import { ApplicationError } from '@bunshin/shared';
+import { isolatedPilotPreparationAllowed } from './personal-learning-program-preparation';
 
 type PreparationFlag =
   | 'PERSONAL_LEARNING_DEFINITION_ADMIN'
@@ -22,11 +23,6 @@ export function personalLearningPreparationAccess(
   )
     return undefined;
   if (!['production', 'development', 'staging'].includes(environment)) throw denied();
-  if (
-    process.env['PERSONAL_LEARNING_PILOT'] === 'true' ||
-    process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true'
-  )
-    throw denied();
   let value: unknown;
   try {
     value = JSON.parse(process.env['PERSONAL_LEARNING_PRODUCTION_PREPARATION'] ?? 'null');
@@ -35,6 +31,13 @@ export function personalLearningPreparationAccess(
   }
   const authority = parsePersonalLearningPreparationAuthority(value);
   if (!authority) throw denied();
+  if (
+    (process.env['PERSONAL_LEARNING_PILOT'] === 'true' ||
+      process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true') &&
+    (flag !== 'PERSONAL_LEARNING_PARTICIPANT_PREPARATION' ||
+      !isolatedPilotPreparationAllowed(authority.serviceProgramId))
+  )
+    throw denied();
   return authority;
 }
 

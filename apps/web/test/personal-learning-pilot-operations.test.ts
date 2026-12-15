@@ -114,6 +114,27 @@ describe('trusted Pilot operations HTTP', () => {
     expect(f.change).not.toHaveBeenCalled();
     expect(f.runtime).not.toHaveBeenCalled();
   });
+  it('permits isolated Production creation while the existing pilot runs, with START closed', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('PERSONAL_LEARNING_PILOT', 'true');
+    vi.stubEnv('PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT', 'true');
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', authority.serviceProgramId);
+    expect((await response(request({ ...command, action: 'CREATE_PROGRAM' }), 'slug')).status).toBe(
+      200,
+    );
+    expect((await response(request({ ...command, action: 'START' }), 'slug')).status).toBe(404);
+    expect(f.change).toHaveBeenCalledOnce();
+    expect(f.runtime).not.toHaveBeenCalled();
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', authority.groupId);
+    expect((await response(request({ ...command, action: 'CREATE_PROGRAM' }), 'slug')).status).toBe(
+      404,
+    );
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', authority.serviceProgramId);
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    expect((await response(request({ ...command, action: 'CREATE_PROGRAM' }), 'slug')).status).toBe(
+      404,
+    );
+  });
   it('STOP remains available while execution and preparation flags are ON', async () => {
     vi.stubEnv('PERSONAL_LEARNING_PILOT', 'true');
     vi.stubEnv('PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT', 'true');

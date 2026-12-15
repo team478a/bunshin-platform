@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-const f = vi.hoisted(() => ({ actor: vi.fn(), service: vi.fn(), target: vi.fn() }));
+const f = vi.hoisted(() => ({
+  actor: vi.fn(),
+  service: vi.fn(),
+  target: vi.fn(),
+  isolated: vi.fn(),
+}));
 vi.mock('next/navigation', () => ({
   redirect: () => {
     throw new Error('REDIRECT');
@@ -16,6 +21,7 @@ vi.mock('../src/services/public-service', () => ({ resolveManagedServiceContext:
 vi.mock('../src/services/personal-learning-program-preparation', () => ({
   programPreparationTarget: f.target,
   pilotPreparationWritesAllowed: () => true,
+  isolatedPilotPreparationAllowed: f.isolated,
 }));
 vi.mock('../app/ui/public-shell', () => ({
   PublicShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -86,5 +92,19 @@ describe('Program preparation server page', () => {
     const disabledHtml = renderToStaticMarkup(await Page(props));
     expect(disabledHtml).not.toContain('内部テスターとして本人を準備');
     expect(disabledHtml).not.toContain('招待参加者へ内部研修枠を付与');
+  });
+  it('shows participant selection to the isolated project owner', async () => {
+    f.target.mockReturnValue('33333333-3333-4333-8333-333333333333');
+    f.isolated.mockReturnValue(true);
+    vi.stubEnv('PERSONAL_LEARNING_PARTICIPANT_PREPARATION', 'true');
+    f.service.mockResolvedValue({
+      workspaceId: 'workspace',
+      serviceId: 'service',
+      serviceRole: 'SERVICE_OWNER',
+    });
+    const html = renderToStaticMarkup(await Page(props));
+    expect(html).toContain('内部テスターの研修枠を準備');
+    expect(html).toContain('参加者の準備状態を確認');
+    expect(f.isolated).toHaveBeenCalledWith('33333333-3333-4333-8333-333333333333');
   });
 });

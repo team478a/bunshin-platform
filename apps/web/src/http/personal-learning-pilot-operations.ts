@@ -14,6 +14,7 @@ import { currentUserProvider } from '../auth/current-user';
 import { requireSameOrigin } from '../auth/request-security';
 import { resolveManagedServiceContext } from '../services/public-service';
 import { resolveOpenAiRuntimeConfiguration } from '../ai/runtime-provider-configuration';
+import { pilotPreparationWritesAllowed } from '../services/personal-learning-program-preparation';
 
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
 const denied = () => new ApplicationError('NOT_FOUND', 'pilot operation unavailable');
@@ -43,6 +44,7 @@ const configKeys = [
   'PERSONAL_LEARNING_DEFINITION_ADMIN',
   'PERSONAL_LEARNING_PROFILE_PREPARATION',
   'PERSONAL_LEARNING_PARTICIPANT_PREPARATION',
+  'MANABERU_ISOLATED_PREPARATION_PROGRAM_ID',
 ] as const;
 
 export async function personalLearningPilotOperationsResponse(
@@ -90,8 +92,10 @@ export async function personalLearningPilotOperationsResponse(
       // The emergency stop/read path is deliberately independent of execution/preparation flags.
       if (
         !['STOP', 'READ'].includes(action) &&
-        (process.env['PERSONAL_LEARNING_PILOT'] === 'true' ||
-          process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true')
+        (action === 'START' || action === 'INITIALIZE'
+          ? process.env['PERSONAL_LEARNING_PILOT'] === 'true' ||
+            process.env['PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT'] === 'true'
+          : !pilotPreparationWritesAllowed(authority.serviceProgramId))
       )
         throw denied();
       if (

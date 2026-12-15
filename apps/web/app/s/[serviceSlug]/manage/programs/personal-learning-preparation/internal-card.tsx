@@ -9,17 +9,26 @@ import {
   type InternalCommand,
 } from './internal-client';
 
-export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }) {
+export function InternalPreparationCard({
+  serviceSlug,
+  allowParticipantSelection = false,
+}: {
+  serviceSlug: string;
+  allowParticipantSelection?: boolean;
+}) {
   const [snapshot, setSnapshot] = useState<InternalSnapshot | null>(null);
   const [cap, setCap] = useState('');
   const [evidence, setEvidence] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [participants, setParticipants] = useState<{ id: string; name: string }[]>([]);
   const [message, setMessage] = useState('まず本人の準備状態を確認してください。');
   const lock = useRef(false);
   const pending = useRef<InternalCommand | null>(null);
   const step = internalStep(snapshot);
+  const selectionConfirmed = !allowParticipantSelection || !!selected;
   async function refresh() {
     if (lock.current || pending.current) return;
     lock.current = true;
@@ -28,13 +37,33 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
     setConfirmed(false);
     try {
       const response = await fetch(
-        `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/internal-preparation`,
+        `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/internal-preparation${selected ? `?groupMembershipId=${encodeURIComponent(selected)}` : ''}`,
         { credentials: 'same-origin', cache: 'no-store' },
       );
       if (!response.ok) throw new Error('unavailable');
       const body = (await response.json()) as { data?: unknown };
       const current = internalSnapshot(body.data);
-      if (!current) throw new Error('invalid receipt');
+      if (!current || (selected && current.groupMembershipId !== selected))
+        throw new Error('invalid receipt');
+      if (allowParticipantSelection) {
+        const choices = (body.data as { selectable?: unknown }).selectable;
+        if (!Array.isArray(choices)) throw new Error('invalid participant list');
+        setParticipants(
+          choices.filter(
+            (member: unknown): member is { id: string; name: string } =>
+              typeof member === 'object' &&
+              member !== null &&
+              'id' in member &&
+              typeof member.id === 'string' &&
+              'name' in member &&
+              typeof member.name === 'string',
+          ),
+        );
+        if (!selected) {
+          setMessage('検証する参加者を選び、準備状態を確認してください。');
+          return;
+        }
+      }
       setSnapshot(current);
       setMessage(
         internalStep(current) === 'DONE'
@@ -51,7 +80,7 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
     }
   }
   async function submit() {
-    if (lock.current) return;
+    if (lock.current || !selectionConfirmed) return;
     const command = pending.current ?? internalCommand(snapshot, evidence, confirmed, cap);
     if (!command) return;
     pending.current = command;
@@ -86,10 +115,13 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
         : '本人の内部参加権を付与';
   return (
     <section className="card stack">
-      <h2>内部テスターとして本人を準備</h2>
+      <h2>
+        {allowParticipantSelection ? '内部テスターの研修枠を準備' : '内部テスターとして本人を準備'}
+      </h2>
       <p>
-        マナベルスタイル by
-        ワタシワークス。ログイン中のサービス所有者本人のみが対象です。管理者ロールは変更しません。
+        {allowParticipantSelection
+          ? 'この検証プロジェクトに参加済みの内部テスターが対象です。'
+          : 'マナベルスタイル by ワタシワークス。ログイン中のサービス所有者本人のみが対象です。管理者ロールは変更しません。'}
       </p>
       <p>
         停止中のWave 0で、内部人数設定 → 本人Enrollment →
@@ -99,8 +131,29 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
         Profileは本人が回答します。Definition承認・Pilot開始・通知・課金呼び出しはこの画面では行いません。
       </p>
       <p role="status">{message}</p>
+      {allowParticipantSelection && participants.length > 0 && (
+        <label>
+          検証する参加者
+          <select
+            value={selected}
+            disabled={busy || retry}
+            onChange={(event) => {
+              setSelected(event.target.value);
+              setSnapshot(null);
+              setConfirmed(false);
+            }}
+          >
+            <option value="">選択してください</option>
+            {participants.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button type="button" disabled={busy || retry} onClick={() => void refresh()}>
-        本人の準備状態を確認
+        {allowParticipantSelection ? '参加者の準備状態を確認' : '本人の準備状態を確認'}
       </button>
       {snapshot && snapshot.policy && (
         <p>
@@ -164,7 +217,9 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
               disabled={busy}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            対象が本人であることと、今回の操作内容を確認しました
+            {allowParticipantSelection
+              ? '選んだ参加者が内部テスターであることと、今回の操作内容を確認しました'
+              : '対象が本人であることと、今回の操作内容を確認しました'}
           </label>
           <button
             type="button"
@@ -190,7 +245,7 @@ export function InternalPreparationCard({ serviceSlug }: { serviceSlug: string }
           </p>
         </>
       )}
-      {step === 'DONE' && snapshot?.programEnrollmentId && (
+      {!allowParticipantSelection && step === 'DONE' && snapshot?.programEnrollmentId && (
         <a href={`/s/${serviceSlug}/programs/${snapshot.programEnrollmentId}`}>
           本人の学習準備画面へ
         </a>
