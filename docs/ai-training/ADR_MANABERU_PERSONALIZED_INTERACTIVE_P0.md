@@ -31,3 +31,5 @@
 非公開の検証サービスを用意し、既存の `PERSONAL_LEARNING_PRODUCTION_PREPARATION` をその Workspace・Service・Program に限定する。Vercel Production で `MANABERU_ISOLATED_PREPARATION_PROGRAM_ID` が同じ Program ID を指定したときに限り、既存研修の運用中にも、検証 Program の停止状態での作成と内部受講枠の準備を行える。内部受講枠の準備には既存の `PERSONAL_LEARNING_PARTICIPANT_PREPARATION` を使用する。
 
 サービス所有者は、同じ検証サービスに参加済みの一般参加者を選ぶ。既存の認可、参加者数制限、状態照合、操作監査を適用する。研修開始と実 AI の使用には、既存の開始判定、Provider・モデル確認、対象 Program の原価予約と上記の実証時間帯を適用する。
+
+専用研修を開始する際は、評価 Program と Enrollment を明示した24時間の設定に加えて、動的学習モードと対象 Enrollment の有効な内部 Seat 1件を照合する。教材・復習と提出物評価には通常の Provider・モデル・上限を引き継ぎ、検証サービスの Program と Enrollment だけに適用する。既存の研修は通常の設定を使う。対象の24時間が過ぎると、既存台帳の予約段階で実 AI 呼び出しが拒否される。検証終了時は管理画面から研修を停止し、実証設定を取り除く。

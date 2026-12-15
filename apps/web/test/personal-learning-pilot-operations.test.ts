@@ -142,6 +142,36 @@ describe('trusted Pilot operations HTTP', () => {
     expect((await response(request(), 'slug')).status).toBe(200);
     expect(f.runtime).not.toHaveBeenCalled();
   });
+  it('allows the configured isolated START only within its evaluation window', async () => {
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('PERSONAL_LEARNING_PILOT', 'true');
+    vi.stubEnv('PERSONAL_LEARNING_PRODUCTION_CLOSED_PILOT', 'true');
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', authority.serviceProgramId);
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID', authority.serviceProgramId);
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID', id);
+    const legacy = {
+      ...JSON.parse(process.env['PERSONAL_LEARNING_CALL_ADMISSION'] ?? '{}'),
+      groupId: id,
+      serviceProgramId: id,
+    };
+    vi.stubEnv('PERSONAL_LEARNING_CALL_ADMISSION', JSON.stringify(legacy));
+    vi.stubEnv('PERSONAL_LEARNING_LESSON_ADMISSION', JSON.stringify(legacy));
+    vi.stubEnv(
+      'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+      new Date(Date.now() - 1000).toISOString(),
+    );
+    expect((await response(request({ ...command, action: 'START' }), 'slug')).status).toBe(200);
+    vi.stubEnv('PERSONAL_LEARNING_PARTICIPANT_PREPARATION', 'true');
+    expect((await response(request({ ...command, action: 'START' }), 'slug')).status).toBe(404);
+    vi.stubEnv('PERSONAL_LEARNING_PARTICIPANT_PREPARATION', 'false');
+    vi.stubEnv(
+      'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+      new Date(Date.now() - 86400000).toISOString(),
+    );
+    expect((await response(request({ ...command, action: 'START' }), 'slug')).status).toBe(404);
+    expect(f.change).toHaveBeenCalledOnce();
+  });
   it.each(['INITIALIZE', 'CREATE_PROGRAM', 'PREPARE_ENROLLMENT', 'START'])(
     'runtime enabled denies %s',
     async (action) => {

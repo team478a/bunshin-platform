@@ -4374,7 +4374,24 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       await client.learningDefinitionApproval.deleteMany({
         where: { workspaceId: f.scope.workspaceId },
       });
-      expect(await g.ops.change(g.owner.id, await g.command('START'))).toMatchObject({
+      const wrongEnrollmentOps = new PrismaPersonalLearningPilotOperations(
+        client,
+        g.authority,
+        () => {},
+        g.admission,
+        randomUUID(),
+      );
+      await expect(wrongEnrollmentOps.change(g.owner.id, await g.command('START'))).rejects.toThrow(
+        'PILOT_START_NOT_READY',
+      );
+      const isolatedOps = new PrismaPersonalLearningPilotOperations(
+        client,
+        g.authority,
+        () => {},
+        g.admission,
+        id,
+      );
+      expect(await isolatedOps.change(g.owner.id, await g.command('START'))).toMatchObject({
         status: 'ACTIVE',
         enabled: true,
         learningMode: 'DYNAMIC_V1',

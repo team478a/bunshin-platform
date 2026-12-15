@@ -10,6 +10,7 @@ import { createLogger } from '@bunshin/observability';
 import { ApplicationError } from '@bunshin/shared';
 import { personalLearningPilotEnabled } from './personal-learning-pilot-access';
 import { personalLearningPricingRegistry } from '../observability/personal-learning-ai-call';
+import { isolatedEvaluationAdmission } from './manaberu-isolated-evaluation';
 
 const logger = createLogger();
 const safeRepositoryReasons = new Map([
@@ -51,14 +52,20 @@ export async function admitPersonalLearningCall(input: {
   }
   const basePolicy = parsePersonalLearningCallAdmissionPolicy(value);
   if (!basePolicy) throw denied('POLICY_UNAVAILABLE');
-  if (basePolicy.model !== input.model || input.provider !== (basePolicy.provider ?? 'openai'))
-    throw denied('PROVIDER_OR_MODEL_MISMATCH');
   if (!personalLearningPilotEnabled()) throw denied('PILOT_DISABLED');
-  let policy = basePolicy;
+  let isolated;
+  try {
+    isolated = isolatedEvaluationAdmission(input.actor.scope, basePolicy, 'ASSESSMENT');
+  } catch (error) {
+    throw denied('EVALUATION_WINDOW_CLOSED', error);
+  }
+  let policy = isolated ?? basePolicy;
+  if (policy.model !== input.model || input.provider !== (policy.provider ?? 'openai'))
+    throw denied('PROVIDER_OR_MODEL_MISMATCH');
   const { programEnrollmentId } = input.actor.scope;
   const testEnrollment = process.env['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID'];
   const testProgram = process.env['MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID'];
-  if (testEnrollment?.toLowerCase() === programEnrollmentId.toLowerCase()) {
+  if (!isolated && testEnrollment?.toLowerCase() === programEnrollmentId.toLowerCase()) {
     if (!testProgram) throw denied('EVALUATION_SCOPE_UNAVAILABLE');
     try {
       const evaluation = readManaberuProductionEvaluation(

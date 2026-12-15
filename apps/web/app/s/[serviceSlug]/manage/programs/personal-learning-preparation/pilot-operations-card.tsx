@@ -42,7 +42,13 @@ const featureDescriptions = {
   learningNudges: '受講状況に応じた学習の声かけを有効にします。',
 } as const;
 
-export function PilotOperationsCard({ serviceSlug }: { serviceSlug: string }) {
+export function PilotOperationsCard({
+  serviceSlug,
+  isolatedEvaluation = false,
+}: {
+  serviceSlug: string;
+  isolatedEvaluation?: boolean;
+}) {
   const endpoint = `/api/services/${encodeURIComponent(serviceSlug)}/ai-training/pilot-operations`;
   const [snapshot, setSnapshot] = useState<PilotOperationsSnapshot | null>(null);
   const [evidence, setEvidence] = useState('');
@@ -158,7 +164,16 @@ export function PilotOperationsCard({ serviceSlug }: { serviceSlug: string }) {
     !snapshot.enabled &&
     snapshot.operationRevisionValid;
   const evidenceValid = /^[a-zA-Z0-9_.:-]{1,100}$/.test(evidence);
-  const startChecks = startChecksForMode(snapshot?.learningMode ?? 'FIXED_DEFINITIONS_V1');
+  const startChecks = isolatedEvaluation
+    ? [
+        dynamicStartChecks[0],
+        '対象の架空受講者1名のEnrollmentと内部Seatを確認済み',
+        dynamicStartChecks[2],
+        dynamicStartChecks[3],
+        '検証対象・24時間の実行期限・5ドルの累計上限を確認済み',
+        dynamicStartChecks[5],
+      ]
+    : startChecksForMode(snapshot?.learningMode ?? 'FIXED_DEFINITIONS_V1');
   return (
     <section className="card stack">
       <h2>Wave 0の初期化・開始・停止</h2>

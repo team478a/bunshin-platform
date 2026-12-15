@@ -131,6 +131,54 @@ describe('server Pilot call admission', () => {
     expect(fake.admit).toHaveBeenCalledOnce();
   });
 
+  it('keeps the existing group policy and limits isolated production access to one enrollment', async () => {
+    const groupId = '00000000-0000-4000-8000-000000000004';
+    const enrollment = '00000000-0000-4000-8000-000000000005';
+    const program = '00000000-0000-4000-8000-000000000006';
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('MANABERU_ISOLATED_PREPARATION_PROGRAM_ID', program);
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_PROGRAM_ID', program);
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID', enrollment);
+    vi.stubEnv(
+      'MANABERU_PRODUCTION_EVALUATION_STARTED_AT',
+      new Date(Date.now() - 1000).toISOString(),
+    );
+    vi.stubEnv(
+      'PERSONAL_LEARNING_PRODUCTION_PREPARATION',
+      JSON.stringify({
+        workspaceId: policy.workspaceId,
+        groupId,
+        serviceProgramId: program,
+      }),
+    );
+    const actor = {
+      ...input.actor,
+      scope: { ...input.actor.scope, groupId, programEnrollmentId: enrollment },
+    };
+    await admitPersonalLearningCall({ ...input, actor });
+    expect(fake.admit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        policy: { ...policy, groupId, serviceProgramId: program, provider: 'openai' },
+      }),
+    );
+    await expect(
+      admitPersonalLearningCall({
+        ...input,
+        actor: { ...actor, scope: { ...actor.scope, programEnrollmentId: 'other' } },
+      }),
+    ).rejects.toMatchObject({ retryable: false });
+    vi.stubEnv('MANABERU_PRODUCTION_EVALUATION_STARTED_AT', '2026-01-01T00:00:00Z');
+    await expect(admitPersonalLearningCall({ ...input, actor })).rejects.toMatchObject({
+      retryable: false,
+    });
+    await admitPersonalLearningCall(input);
+    expect(fake.admit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ policy: { ...policy, provider: 'openai' } }),
+    );
+    expect(fake.admit).toHaveBeenCalledTimes(2);
+  });
+
   it('uses the approved test Program only for the explicitly named production enrollment', async () => {
     const enrollment = '00000000-0000-4000-8000-000000000005';
     const program = '00000000-0000-4000-8000-000000000006';

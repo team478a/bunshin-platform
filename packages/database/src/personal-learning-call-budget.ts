@@ -55,6 +55,14 @@ export async function reserveLearningProgramBudget(
     where.serviceProgramId,
     input.programEnrollmentId,
   );
+  if (
+    process.env['APP_ENV'] === 'production' &&
+    process.env['VERCEL_ENV'] === 'production' &&
+    process.env['MANABERU_ISOLATED_PREPARATION_PROGRAM_ID'] === where.serviceProgramId &&
+    (!production ||
+      process.env['MANABERU_PRODUCTION_EVALUATION_ENROLLMENT_ID'] !== input.programEnrollmentId)
+  )
+    throw new ApplicationError('FORBIDDEN', 'production evaluation authorization unavailable');
   const staging = readManaberuStagingEvaluation(process.env, occurredAt);
   const stagingStartedAt =
     staging?.policy.workspaceId === where.workspaceId &&
