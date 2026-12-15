@@ -457,6 +457,7 @@ export class PrismaPersonalLearningTextOperationRepository
           throw new ApplicationError('CONFLICT', 'lesson retry window closed');
         const reservation = await reserveLearningProgramBudget(tx, {
           policy: input.policy,
+          programEnrollmentId: s.programEnrollmentId,
           provider: input.provider,
           pricingRegistry: input.pricingRegistry,
           occurredAt: clock.now,

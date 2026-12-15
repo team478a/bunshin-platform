@@ -14,6 +14,7 @@ export async function reserveLearningProgramBudget(
   tx: Prisma.TransactionClient,
   input: {
     policy: PersonalLearningCallAdmissionPolicy;
+    programEnrollmentId: string;
     provider: string;
     pricingRegistry: readonly AiTokenPricing[];
     occurredAt: Date;
@@ -52,6 +53,7 @@ export async function reserveLearningProgramBudget(
     process.env,
     occurredAt,
     where.serviceProgramId,
+    input.programEnrollmentId,
   );
   const staging = readManaberuStagingEvaluation(process.env, occurredAt);
   const stagingStartedAt =
