@@ -39,7 +39,13 @@ const body = z.discriminatedUnion('action', [
       text: z.string().trim().min(1).max(10_000),
     })
     .strict(),
-  proposalRequest.extend({ action: z.literal('NEXT_PROPOSAL') }),
+  proposalRequest.extend({
+    action: z.literal('NEXT_PROPOSAL'),
+    clarification: z
+      .object({ candidateId: z.string().uuid(), answer: z.string().trim().min(1).max(200) })
+      .strict()
+      .optional(),
+  }),
   proposalRequest.extend({ action: z.literal('RECOVERY_PROPOSAL') }),
   z
     .object({
@@ -116,6 +122,7 @@ export async function learningPracticeResponse(
         actor,
         assignmentId: input.assignmentId,
         operationId: input.operationId,
+        ...(input.clarification ? { clarification: input.clarification } : {}),
       });
       await prepareLearningLesson(
         actor,

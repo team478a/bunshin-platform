@@ -245,6 +245,7 @@ export interface PersonalLearningPracticeRepository {
     actor: PersonalLearningActor;
     assignmentId: string;
     operationId: string;
+    clarification?: { candidateId: string; answer: string };
   }): Promise<SavedPersonalLearningRequest>;
   createRecoveryPracticeRequest(input: {
     actor: PersonalLearningActor;

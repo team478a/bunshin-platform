@@ -171,6 +171,33 @@ describe('dynamic practice HTTP', () => {
       operationId,
     );
   });
+  it('validates a next-step clarification and regenerates the updated request', async () => {
+    const input = { action: 'NEXT_PROPOSAL', assignmentId: id, operationId: id };
+    expect(
+      (
+        await learningPracticeResponse(
+          post({ ...input, clarification: { candidateId: id, answer: '  ' } }),
+          's',
+          'e',
+        )
+      ).status,
+    ).toBe(400);
+    expect(f.createNext).not.toHaveBeenCalled();
+    const clarification = { candidateId: id, answer: '別シートを使えます。' };
+    expect(
+      (await learningPracticeResponse(post({ ...input, clarification }), 's', 'e')).status,
+    ).toBe(200);
+    expect(f.createNext).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ assignmentId: id, operationId: id, clarification }),
+    );
+    expect(f.prepareLesson).toHaveBeenCalledExactlyOnceWith(
+      { actorUserId: 'user', scope: {} },
+      id,
+      2,
+      id,
+    );
+  });
+
   it('generates recovery inside the authorized existing practice only when enabled', async () => {
     const body = { action: 'RECOVERY_PROPOSAL', assignmentId: id, operationId: id };
     expect((await learningPracticeResponse(post(body), 'manaberu-style', 'e')).status).toBe(404);

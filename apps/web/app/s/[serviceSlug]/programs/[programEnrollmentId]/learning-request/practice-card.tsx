@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type {
   PersonalLearningPractice,
   PersonalLearningPracticeState,
@@ -32,6 +32,12 @@ export function LearningPracticeCard({
   const [text, setText] = useState(state.current?.note?.text ?? '');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const clarificationField = useId();
+  const [clarification, setClarification] = useState<{
+    candidateId: string;
+    answer: string;
+    operationId: string;
+  } | null>(null);
   const [message, setMessage] = useState('');
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
   const [evidenceKind, setEvidenceKind] = useState<'TEXT' | 'SELF_REPORT'>('TEXT');
@@ -130,10 +136,15 @@ export function LearningPracticeCard({
     }
   }
   async function practiceAction(
-    payload: { action: 'RECOVERY_PROPOSAL' | 'NEXT_PROPOSAL' | 'NEXT_CONFIRM' } & Record<
-      string,
-      string | number | undefined
-    >,
+    payload:
+      | { action: 'RECOVERY_PROPOSAL'; assignmentId: string; operationId: string }
+      | {
+          action: 'NEXT_PROPOSAL';
+          assignmentId: string;
+          operationId: string;
+          clarification?: { candidateId: string; answer: string };
+        }
+      | { action: 'NEXT_CONFIRM'; requestId: string; requestRevision: number; candidateId: string },
     success: string,
   ) {
     if (busy.current) return;
@@ -153,7 +164,12 @@ export function LearningPracticeCard({
       if (!response.ok || !result.data)
         throw new Error(result.error?.message ?? '保存できませんでした。');
       onChange(result.data);
-      setMessage(success);
+      setMessage(
+        payload.action === 'NEXT_PROPOSAL' &&
+          result.data.current?.nextCandidate?.proposal.status === 'NEEDS_CONTEXT'
+          ? '次の課題案を作るために、追加質問に回答してください。'
+          : success,
+      );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '保存できませんでした。');
     } finally {
@@ -217,6 +233,8 @@ export function LearningPracticeCard({
   const guidedReview = latestSubmission?.review?.state === 'FOLLOW_UP';
   const recoveryCandidate = guidedReview ? current?.recoveryCandidate : null;
   const recoveryMaterial = recoveryCandidate?.proposal.interaction;
+  const nextCandidate = current?.nextCandidate;
+  const nextAnswer = clarification?.candidateId === nextCandidate?.id ? clarification : null;
   return (
     <section aria-label="現在の実践">
       <h2>現在の実践</h2>
@@ -503,8 +521,56 @@ export function LearningPracticeCard({
                   )}
                 </article>
               )}
-              {current.nextCandidate && current.nextCandidate.proposal.status !== 'READY' && (
-                <p>次の案には追加確認が必要です。現在の課題はそのまま保持しています。</p>
+              {nextCandidate?.proposal.status === 'NEEDS_CONTEXT' && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!nextAnswer?.answer.trim()) return;
+                    void practiceAction(
+                      {
+                        action: 'NEXT_PROPOSAL',
+                        assignmentId: current.assignmentId,
+                        operationId: nextAnswer.operationId,
+                        clarification: {
+                          candidateId: nextCandidate.id,
+                          answer: nextAnswer.answer.trim(),
+                        },
+                      },
+                      '回答を反映した次の課題案を表示しました。',
+                    );
+                  }}
+                >
+                  <label htmlFor={clarificationField}>次の課題への追加質問</label>
+                  <div id={clarificationField + '-questions'}>
+                    {nextCandidate.proposal.questions.map((question, index) => (
+                      <p key={index}>{question}</p>
+                    ))}
+                  </div>
+                  <textarea
+                    id={clarificationField}
+                    aria-describedby={clarificationField + '-questions'}
+                    value={nextAnswer?.answer ?? ''}
+                    maxLength={200}
+                    required
+                    disabled={!state.allowed || pending}
+                    onChange={(event) =>
+                      setClarification({
+                        candidateId: nextCandidate.id,
+                        answer: event.target.value,
+                        operationId: crypto.randomUUID(),
+                      })
+                    }
+                  />
+                  <button
+                    type="submit"
+                    disabled={!state.allowed || pending || !nextAnswer?.answer.trim()}
+                  >
+                    {pending ? '次の課題案を作成中…' : '回答して次の課題案を作る'}
+                  </button>
+                </form>
+              )}
+              {nextCandidate?.proposal.status === 'OUT_OF_SCOPE' && (
+                <p>{nextCandidate.proposal.reason}</p>
               )}
             </section>
           )}

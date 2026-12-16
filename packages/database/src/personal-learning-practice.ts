@@ -34,6 +34,20 @@ const conflict = (): never => {
 };
 type Tx = Prisma.TransactionClient;
 type Assignment = Prisma.ProgramMissionAssignmentGetPayload<object>;
+type PracticeRequest = Prisma.PersonalLearningRequestGetPayload<object>;
+
+function projectPracticeRequest(row: PracticeRequest): SavedPersonalLearningRequest {
+  return {
+    id: row.id,
+    revision: row.revision,
+    createdAt: row.createdAt.toISOString(),
+    originalText: row.originalText,
+    deviceType: row.deviceType as SavedPersonalLearningRequest['deviceType'],
+    toolDescription: row.toolDescription,
+    experienceDescription: row.experienceDescription,
+    currentPosition: row.currentPosition,
+  };
+}
 
 function conflictingPracticeTopic(topicId?: string): Prisma.ProgramMissionAssignmentWhereInput {
   if (!topicId) return {};
@@ -353,6 +367,12 @@ export class PrismaPersonalLearningPracticeRepository
   ): Promise<SavedPersonalLearningRequest> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.operationId))
       throw new ApplicationError('VALIDATION_ERROR', 'invalid operation');
+    const clarification = input.clarification;
+    if (
+      clarification &&
+      (mode !== 'NEXT' || !clarification.answer.trim() || clarification.answer.length > 200)
+    )
+      throw new ApplicationError('VALIDATION_ERROR', 'invalid clarification');
     const recipe = practiceProposal[mode];
     return this.authorized(input.actor, true, async (tx, now) => {
       const actor = input.actor;
@@ -393,7 +413,8 @@ export class PrismaPersonalLearningPracticeRepository
         },
       });
       if (priorEvent) {
-        const priorId = object(priorEvent.metadata).requestId;
+        const metadata = object(priorEvent.metadata);
+        const priorId = metadata.requestId;
         if (
           priorEvent.actorUserId !== actor.actorUserId ||
           priorEvent.programEnrollmentId !== actor.scope.programEnrollmentId ||
@@ -416,17 +437,57 @@ export class PrismaPersonalLearningPracticeRepository
               !(await this.recoverySource(tx, actor, existing))))
         )
           return conflict();
-        return {
-          id: existing.id,
-          revision: existing.revision,
-          createdAt: existing.createdAt.toISOString(),
-          originalText: existing.originalText,
-          deviceType: existing.deviceType as SavedPersonalLearningRequest['deviceType'],
-          toolDescription: existing.toolDescription,
-          experienceDescription: existing.experienceDescription,
-          currentPosition: existing.currentPosition,
-        };
+        if (!clarification) return projectPracticeRequest(existing);
+        if (existing.id !== latestRequest?.id || existing.topicId !== (actor.topicId ?? null))
+          return conflict();
+        const operationKey = `next-clarification:${row.id}:${input.operationId}`;
+        const digest = createHash('sha256')
+          .update(JSON.stringify([clarification.candidateId, clarification.answer.trim()]))
+          .digest('hex');
+        if (existing.idempotencyKey === operationKey) {
+          if (existing.digest !== digest) return conflict();
+          return projectPracticeRequest(existing);
+        }
+        const candidate = practice.nextCandidate;
+        if (
+          candidate?.id !== clarification.candidateId ||
+          candidate.proposal.status !== 'NEEDS_CONTEXT' ||
+          candidate.confirmedAt ||
+          metadata.sourceAnswerId !== verified.answerId ||
+          metadata.sourceCandidateId !== practice.candidate.id
+        )
+          return conflict();
+        const reply = `確認質問: ${candidate.proposal.questions.join('／').slice(0, 120)}\n本人の追加回答: ${clarification.answer.trim()}`;
+        const context = (existing.currentPosition ?? '').slice(0, 499 - reply.length);
+        const revised = await tx.personalLearningRequest.create({
+          data: {
+            ...actor.scope,
+            topicId: existing.topicId,
+            revision: existing.revision + 1,
+            originalText: existing.originalText,
+            deviceType: existing.deviceType,
+            toolDescription: existing.toolDescription,
+            experienceDescription: existing.experienceDescription,
+            currentPosition: context + '\n' + reply,
+            idempotencyKey: operationKey,
+            digest,
+            createdAt: now,
+          },
+        });
+        await tx.programActionEvent.update({
+          where: { id: priorEvent.id },
+          data: {
+            sourceResourceId: revised.id,
+            metadata: json({
+              ...metadata,
+              requestId: revised.id,
+              requestRevision: revised.revision,
+            }),
+          },
+        });
+        return projectPracticeRequest(revised);
       }
+      if (clarification) return conflict();
       const previousRequest = await tx.personalLearningRequest.findFirst({
         where: {
           ...actor.scope,
@@ -533,16 +594,7 @@ export class PrismaPersonalLearningPracticeRepository
           },
         },
       });
-      return {
-        id: saved.id,
-        revision: saved.revision,
-        createdAt: saved.createdAt.toISOString(),
-        originalText: saved.originalText,
-        deviceType: saved.deviceType as SavedPersonalLearningRequest['deviceType'],
-        toolDescription: saved.toolDescription,
-        experienceDescription: saved.experienceDescription,
-        currentPosition: saved.currentPosition,
-      };
+      return projectPracticeRequest(saved);
     });
   }
   readPractice(actor: PersonalLearningActor) {

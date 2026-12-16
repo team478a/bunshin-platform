@@ -1776,6 +1776,56 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           operationId: randomUUID(),
         }),
       ).toEqual(nextRequestContext);
+      const clarificationId = randomUUID();
+      const question = '別の練習用資料を用意できますか？';
+      await client.personalLearningRequest.update({
+        where: { id: nextRequestContext.id },
+        data: {
+          lessonCandidate: {
+            id: clarificationId,
+            requestId: nextRequestContext.id,
+            requestRevision: nextRequestContext.revision,
+            originalText: nextRequestContext.originalText,
+            policyVersion: 'LEARNER_PRACTICE_TOOL_INDEPENDENT_V1',
+            materialVersion: 1,
+            promptVersion: 'learning-lesson-tool-independent-v2',
+            usageKey: 'personal-learning-operation:' + 'a'.repeat(64),
+            createdAt: now.toISOString(),
+            confirmedAt: null,
+            proposal: {
+              status: 'NEEDS_CONTEXT',
+              reason: '練習に使える資料を確認する',
+              questions: [question],
+              outcome: '',
+              explanation: '',
+              example: '',
+              practice: [],
+              evidence: [],
+              criteria: [],
+            },
+          },
+        },
+      });
+      const clarificationInput = {
+        actor: f.actor,
+        assignmentId: first.assignmentId,
+        operationId: randomUUID(),
+        clarification: { candidateId: clarificationId, answer: '別の練習用資料を用意できます。' },
+      };
+      const revised = await f.practice.createNextPracticeRequest(clarificationInput);
+      expect(revised.revision).toBe(nextRequestContext.revision + 1);
+      expect(revised.currentPosition).toContain('前の実践で確認できた点');
+      expect(revised.currentPosition).toContain(question);
+      expect(revised.currentPosition).toContain(clarificationInput.clarification.answer);
+      expect(revised.currentPosition?.length).toBeLessThanOrEqual(500);
+      expect(await f.practice.createNextPracticeRequest(clarificationInput)).toEqual(revised);
+      await expect(
+        f.practice.createNextPracticeRequest({ ...clarificationInput, operationId: randomUUID() }),
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect((await f.practice.readPractice(f.actor)).current).toMatchObject({
+        assignmentId: first.assignmentId,
+        nextCandidate: null,
+      });
       const nextRequest = await client.personalLearningRequest.findFirstOrThrow({
         where: f.scope,
         orderBy: { revision: 'desc' },
