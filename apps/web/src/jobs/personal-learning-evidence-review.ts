@@ -220,6 +220,7 @@ export async function executePersonalLearningEvidenceReview(input: {
             material,
             kind: submission.kind,
             content: submission.content,
+            offerPolicy,
             body: learningEvidenceReviewBody({
               material,
               kind: submission.kind,

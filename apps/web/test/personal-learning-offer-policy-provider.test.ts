@@ -32,7 +32,7 @@ describe('AI_SKILL_V1 offer policy compatibility', () => {
       standard: 'learning-practice-support-vision-v2',
       extended: 'learning-practice-support-vision-v3',
     });
-    expect(policy.evidenceReviewVersion).toBe('learning-evidence-review-v3-quiz');
+    expect(policy.evidenceReviewVersion).toBe('learning-evidence-review-v4-transcript');
     expect(policy.nudgeVersion).toBe('manaberu-learning-nudge-v1');
     expect(policy.personaInferenceVersion).toBe('manaberu-persona-inference-v1');
     expect(policy.lessonPersonaScope).toBe('personaContextは本人の研修内に限った補助情報です。');
