@@ -67,6 +67,7 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
     if (assignment.missionDefinitionKey === PERSONAL_LEARNING_PRACTICE_MISSION) {
       try {
         const dynamic = object(object(assignment.displaySnapshot).dynamicPractice);
+        const planRevision = dynamic.planRevision;
         const savedScope = object(dynamic.scope);
         const candidate = object(dynamic.candidate);
         const submission = parseStoredPersonalLearningEvidenceSubmission(answer.answer);
@@ -103,6 +104,10 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
         if (
           dynamic.version !== PERSONAL_LEARNING_PRACTICE_VERSION ||
           (dynamic.topicId ?? null) !== (actor.topicId ?? null) ||
+          dynamic.planId !== assignment.targetResourceId ||
+          typeof planRevision !== 'number' ||
+          !Number.isSafeInteger(planRevision) ||
+          planRevision < 1 ||
           Object.entries(s).some(([key, value]) => savedScope[key] !== value) ||
           candidate.materialVersion !== 1 ||
           candidate.confirmedAt == null ||
@@ -138,7 +143,8 @@ export class PrismaPersonalLearningAssessmentGate extends PrismaPersonalLearning
             where: {
               ...s,
               planId: assignment.targetResourceId,
-              revision: 1,
+              ...(actor.topicId ? { topicId: actor.topicId } : {}),
+              revision: planRevision,
               status: 'CONFIRMED',
               programMemberGoalId: goalId as string,
             },

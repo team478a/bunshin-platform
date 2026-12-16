@@ -1852,6 +1852,25 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(
         plans.plans.map(({ plan }) => ({ revision: plan.revision, status: plan.status })),
       ).toContainEqual({ revision: 2, status: 'CONFIRMED' });
+
+      const nextAnswer = await answers.submit({
+        ...evidence,
+        missionAssignmentId: next.assignmentId,
+        idempotencyKey: randomUUID(),
+        practiceEvidence: {
+          ...evidence.practiceEvidence,
+          candidateId: next.candidate.id,
+          materialVersion: next.candidate.materialVersion,
+        },
+      });
+      if (nextAnswer.outcome !== 'SUBMITTED') throw new Error('next evidence not saved');
+      await expect(
+        new PrismaPersonalLearningAssessmentGate(client, () => now).authorizeAssessment(
+          f.actor,
+          next.assignmentId,
+          nextAnswer.answer.id,
+        ),
+      ).resolves.toBeUndefined();
     });
     it('dynamic practice: isolates ownership, old answers, and profile goal overwrite', async () => {
       const f = await dynamicPracticeFixture();
