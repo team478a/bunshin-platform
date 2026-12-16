@@ -29,6 +29,7 @@ import {
   readServiceOnboardingSettings,
 } from '../../../../src/services/service-onboarding-settings';
 import { isPromptOnlyImageService } from '../../../../src/services/service-image-policy';
+import { readAiTrainingParticipation } from '../../../../src/services/ai-training-consent';
 import {
   nextOnboardingRefinement,
   readServiceOnboardingAnswers,
@@ -449,6 +450,30 @@ export default async function ServiceMemberHome({
     }
   }
   if (recordRequested && personalLearningPathHref) redirect(personalLearningPathHref);
+  let todayLearningHref = personalLearningPathHref;
+  if (
+    !todayLearningHref &&
+    simpleStart &&
+    (membership.serviceRole === 'PARTICIPANT' || membership.serviceRole === 'SERVICE_OWNER') &&
+    personalLearningPrograms.some(
+      ({ status, settings }) =>
+        status === 'ACTIVE' && personalLearningMode(settings) === 'FIXED_DEFINITIONS_V1',
+    )
+  ) {
+    const participation = await readAiTrainingParticipation(serviceSlug, actor.userId).catch(
+      (error: unknown) => {
+        if (error instanceof ApplicationError && error.code === 'NOT_FOUND') return null;
+        throw error;
+      },
+    );
+    const [first, second] = (participation?.enrollments ?? []).filter(
+      (enrollment) => !enrollment.isDynamicLearning && enrollment.state === 'READY',
+    );
+    if (first)
+      todayLearningHref = second
+        ? (`/s/${serviceSlug}/training` as Route)
+        : (`/s/${serviceSlug}/programs/${first.enrollmentId}` as Route);
+  }
   const currentWeek = weekRange(localDate);
   const activityRule = await currentActivityContinuityRule();
   const assignmentRepository = new db.PrismaBunshinCapabilityAssignmentRepository();
@@ -536,7 +561,7 @@ export default async function ServiceMemberHome({
           isPersonalLearningService={isPersonalLearningService}
           isDynamicLearning={isDynamicLearning}
           isPersonalLearningReady={isPersonalLearningReady}
-          personalLearningPathHref={personalLearningPathHref}
+          personalLearningPathHref={todayLearningHref}
           hasCurrentPractice={hasCurrentPractice}
           serviceSlug={service.configuration.slug}
         />
