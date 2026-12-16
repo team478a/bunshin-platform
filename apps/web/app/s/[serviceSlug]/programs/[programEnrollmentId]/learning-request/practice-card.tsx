@@ -88,13 +88,14 @@ export function LearningPracticeCard({
   const [evidenceRetry, setEvidenceRetry] = useState<{ serialized: string; key: string } | null>(
     null,
   );
-  async function submit(action: 'START' | 'NOTE') {
+  async function submit(action: 'START' | 'NOTE', nextCandidate?: SavedLearningLessonCandidate) {
     if (busy.current) return;
     busy.current = true;
     setPending(true);
     setMessage('');
     try {
       const current = state.current;
+      const startCandidate = nextCandidate ?? candidate;
       const note = {
         assignmentId: current?.assignmentId,
         expectedRevision: current?.note?.revision ?? 0,
@@ -113,9 +114,10 @@ export function LearningPracticeCard({
           action === 'START'
             ? {
                 action,
-                requestId: candidate?.requestId,
-                requestRevision: candidate?.requestRevision,
-                candidateId: candidate?.id,
+                requestId: startCandidate?.requestId,
+                requestRevision: startCandidate?.requestRevision,
+                candidateId: startCandidate?.id,
+                ...(nextCandidate ? { previousAssignmentId: current?.assignmentId } : {}),
               }
             : {
                 action: simpleStart ? 'DRAFT' : action,
@@ -138,7 +140,9 @@ export function LearningPracticeCard({
       }
       setMessage(
         action === 'START'
-          ? '同じ教材で実践を始めました。'
+          ? nextCandidate
+            ? '確認した次の課題を開始しました。前の課題と結果は履歴に残っています。'
+            : '同じ教材で実践を始めました。'
           : simpleStart
             ? '下書きを保存しました。'
             : '本人の報告として保存しました。達成の評価はまだ行っていません。',
@@ -151,7 +155,10 @@ export function LearningPracticeCard({
     }
   }
   async function practiceAction(
-    payload: Record<string, string | number | undefined>,
+    payload: { action: 'RECOVERY_PROPOSAL' | 'NEXT_PROPOSAL' | 'NEXT_CONFIRM' } & Record<
+      string,
+      string | number | undefined
+    >,
     success: string,
   ) {
     if (busy.current) return;
@@ -496,18 +503,7 @@ export function LearningPracticeCard({
                     <button
                       type="button"
                       disabled={!state.allowed || pending}
-                      onClick={() =>
-                        void practiceAction(
-                          {
-                            action: 'START',
-                            requestId: current.nextCandidate!.requestId,
-                            requestRevision: current.nextCandidate!.requestRevision,
-                            candidateId: current.nextCandidate!.id,
-                            previousAssignmentId: current.assignmentId,
-                          },
-                          '確認した次の課題を開始しました。前の課題と結果は履歴に残っています。',
-                        )
-                      }
+                      onClick={() => void submit('START', current.nextCandidate!)}
                     >
                       この次の課題を始める
                     </button>
