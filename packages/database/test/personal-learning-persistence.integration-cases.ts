@@ -1271,7 +1271,7 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       expect(await client.trainingMissionAnswer.count()).toBe(0);
       expect(await client.learningDefinitionApproval.count()).toBe(0);
     });
-    it('starts a second topic while the migrated first practice stays active', async () => {
+    it('starts and advances a second topic while the migrated first practice stays active', async () => {
       const f = await dynamicPracticeFixture('EXTERNAL');
       const firstPractice = await f.practice.startPractice(f.start);
       const program = await client.serviceProgram.findUniqueOrThrow({
@@ -1377,6 +1377,71 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       await expect(
         gate.authorizeAssessment(actor, current.assignmentId, answer.answer.id),
       ).resolves.toBeUndefined();
+      await client.trainingMissionAnswer.update({
+        where: { id: answer.answer.id },
+        data: {
+          evaluationStatus: 'READY',
+          evaluation: {
+            schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
+            candidateId: current.candidate.id,
+            materialVersion: current.candidate.materialVersion,
+            revision: 1,
+            kind: 'TEXT',
+            review: {
+              state: 'CURRENT_STEP_EVIDENCE',
+              observed: ['二つ目のテーマの提出を確認'],
+              notEstablished: [],
+              feedback: '今回の練習を確認しました。',
+              nextAction: '条件を変えて試してください。',
+            },
+          },
+          evaluatedAt: now,
+        },
+      });
+      const nextRequest = await f.practice.createNextPracticeRequest({
+        actor,
+        assignmentId: current.assignmentId,
+        operationId: randomUUID(),
+      });
+      const nextOperation = {
+        ...operation,
+        requestId: nextRequest.id,
+        expectedRequestRevision: nextRequest.revision,
+        operationId: randomUUID(),
+      };
+      const nextPermit = await f.repo.admit(nextOperation);
+      await f.repo.record({
+        operation: nextOperation,
+        permit: nextPermit,
+        measurement: f.measurement,
+        requestFinished: true,
+      });
+      const nextCandidate = await f.candidates.save({
+        ...f.input,
+        actor,
+        request: nextRequest,
+        usageKey: `personal-learning-operation:${nextPermit.operationHash}`,
+      });
+      const nextStart = {
+        actor,
+        requestId: nextRequest.id,
+        requestRevision: nextRequest.revision,
+        candidateId: nextCandidate.id,
+      };
+      await f.candidates.confirm(nextStart);
+      const switchInput = { ...nextStart, previousAssignmentId: current.assignmentId };
+      const next = await f.practice.startPractice(switchInput);
+      expect(next).toMatchObject({ planId: current.planId, planRevision: 2 });
+      expect(next.assignmentId).not.toBe(current.assignmentId);
+      expect(await f.practice.startPractice(switchInput)).toEqual(next);
+      expect((await f.practice.readPractice(firstActor)).current?.assignmentId).toBe(
+        firstPractice.assignmentId,
+      );
+      expect(
+        await client.programMissionAssignment.findUniqueOrThrow({
+          where: { id: current.assignmentId },
+        }),
+      ).toMatchObject({ status: 'COMPLETED' });
     });
     it('dynamic practice: submits typed evidence revisions and keeps every answer bound to the confirmed material', async () => {
       const f = await dynamicPracticeFixture('EXTERNAL', true);

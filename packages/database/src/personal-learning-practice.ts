@@ -35,6 +35,28 @@ const conflict = (): never => {
 type Tx = Prisma.TransactionClient;
 type Assignment = Prisma.ProgramMissionAssignmentGetPayload<object>;
 
+function conflictingPracticeTopic(topicId?: string): Prisma.ProgramMissionAssignmentWhereInput {
+  if (!topicId) return {};
+  // Legacy and non-practice assignments remain enrollment-wide.
+  return {
+    OR: [
+      { ruleVersion: { not: PERSONAL_LEARNING_PRACTICE_VERSION } },
+      {
+        displaySnapshot: {
+          path: ['dynamicPractice', 'topicId'],
+          equals: Prisma.AnyNull,
+        },
+      },
+      {
+        displaySnapshot: {
+          path: ['dynamicPractice', 'topicId'],
+          equals: topicId,
+        },
+      },
+    ],
+  };
+}
+
 const formatLabel: Record<LearningInteractionRecommendation['format'], string> = {
   DECISION: '選択式の判断練習',
   EVIDENCE_COMPARE: '資料の照合',
@@ -702,6 +724,7 @@ export class PrismaPersonalLearningPracticeRepository
             programEnrollmentId: s.programEnrollmentId,
             id: { not: running.id },
             status: { in: ['PRESENTED', 'STARTED'] },
+            ...conflictingPracticeTopic(actor.topicId),
           },
         });
         if (activeOther) return conflict();
@@ -864,25 +887,7 @@ export class PrismaPersonalLearningPracticeRepository
             groupId: s.groupId,
             programEnrollmentId: s.programEnrollmentId,
             status: { in: ['PRESENTED', 'STARTED'] },
-            ...(actor.topicId
-              ? {
-                  OR: [
-                    { ruleVersion: { not: PERSONAL_LEARNING_PRACTICE_VERSION } },
-                    {
-                      displaySnapshot: {
-                        path: ['dynamicPractice', 'topicId'],
-                        equals: Prisma.AnyNull,
-                      },
-                    },
-                    {
-                      displaySnapshot: {
-                        path: ['dynamicPractice', 'topicId'],
-                        equals: actor.topicId,
-                      },
-                    },
-                  ],
-                }
-              : {}),
+            ...conflictingPracticeTopic(actor.topicId),
           },
         })) ||
         (await tx.personalLearningPlanRevision.count({
