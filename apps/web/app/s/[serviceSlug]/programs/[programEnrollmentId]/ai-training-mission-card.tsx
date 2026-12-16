@@ -38,12 +38,13 @@ export function AiTrainingMissionCard({
   adjustMission,
   editGoal,
   submitAnswer,
+  saveDraft,
   pilot = false,
 }: {
   state: TrainingParticipantState;
   action: TrainingAction;
   answer: string;
-  setAnswer: Dispatch<SetStateAction<string>>;
+  setAnswer: (answer: string) => void;
   hintVisible: boolean;
   setHintVisible: Dispatch<SetStateAction<boolean>>;
   helpVisible: boolean;
@@ -62,6 +63,7 @@ export function AiTrainingMissionCard({
   ) => Promise<void>;
   editGoal: () => void;
   submitAnswer: (event?: FormEvent<HTMLFormElement>) => Promise<void>;
+  saveDraft?: () => void;
   pilot?: boolean;
 }) {
   const [barrierOpen, setBarrierOpen] = useState(false);
@@ -334,6 +336,16 @@ export function AiTrainingMissionCard({
           </label>
           {message ? <p className="notice notice--success">{message}</p> : null}
           {error ? <p className="notice notice--error">{error}</p> : null}
+          {saveDraft && (
+            <button
+              type="button"
+              className="button button--secondary button--full"
+              onClick={saveDraft}
+              disabled={saving}
+            >
+              下書きを保存
+            </button>
+          )}
           <button className="button button--primary button--full" disabled={saving}>
             {saving ? '回答を確認しています…' : '回答を送って確認する'}
           </button>

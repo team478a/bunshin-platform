@@ -302,9 +302,15 @@ test('learner reads steps, answers, sees async assessment and proceeds to next p
   await expect(screen.getByText('目的・背景・条件を整理しましょう', { exact: true })).toBeVisible();
   await screen.getByRole('button', '自分でAIへ入力した').tap();
   await screen.getByRole('button', 'AIの結果を自分で確認した').tap();
-  await screen
-    .getByLabel('あなたの回答')
-    .fill('練習用のお知らせを、初めて読む相手へ短く伝えるための指示です。');
+  const answer = screen.getByLabel('あなたの回答');
+  const draft = '練習用のお知らせを、初めて読む相手へ短く伝えるための指示です。';
+  await answer.fill(draft);
+  await screen.getByRole('button', '下書きを保存').tap();
+  await expect(screen.getByText('このタブに下書きを保存しました。')).toBeVisible();
+  await browser.reload();
+  await expect(answer).toHaveValue(draft);
+  expect(counts.answers).toBe(0);
+  expect(counts.queue).toBe(0);
   await screen.getByRole('button', '回答を送って確認する').tap();
   await expect(screen.getByRole('heading', 'できています')).toBeVisible();
   await expect(screen.getByText('目的が明確です', { exact: true })).toBeVisible();
@@ -318,6 +324,7 @@ test('learner reads steps, answers, sees async assessment and proceeds to next p
   ).toBeVisible();
   await screen.getByRole('button', 'この方法で実践を始める').tap();
   await expect(screen.getByRole('heading', '背景情報を伝える')).toBeVisible();
+  await expect(answer).toHaveValue('');
   await expect(screen.getByRole('heading', 'できています')).toBeHidden();
   expect(counts.answers).toBe(1);
   expect(counts.queue).toBe(0);

@@ -20,6 +20,7 @@ import type {
 } from './ai-training-types';
 import { AiTrainingMissionCard } from './ai-training-mission-card';
 import { AiTrainingEvaluationCard } from './ai-training-evaluation-card';
+import { useLearnerTabDraft, writeTabDraft } from './learner-tab-draft';
 import type { PersonalLearningFocus } from '../../../../../src/services/personal-learning-focus';
 import {
   observeTrainingEvaluation,
@@ -97,7 +98,10 @@ export function PersonalLearningPilotCard({
   const [answers, setAnswers] = useState<LearningConsultationAnswer[]>([]);
   const [consultation, setConsultation] = useState<LearningConsultationResult | null>(null);
   const [router, setRouter] = useState<LearningRouterResult | null>(null);
-  const [answer, setAnswer] = useState('');
+  const [editedAnswer, setEditedAnswer] = useState<{ assignmentId: string; text: string } | null>(
+    null,
+  );
+  const [draftFeedback, setDraftFeedback] = useState<'saved' | 'cleared' | 'failed' | null>(null);
   const [evaluationView, setEvaluationView] = useState<{
     identity: string;
     result: EvaluationObservation<TrainingEvaluation> | null;
@@ -165,6 +169,10 @@ export function PersonalLearningPilotCard({
   const current = snapshot?.state.plans.find((row) => row.isCurrent && row.goalActive);
   const goal = snapshot?.state.goals.find((row) => row.reference.reference.status === 'ACTIVE');
   const action = snapshot?.assignment;
+  const draftKey = action ? `manaberu-pilot-answer:${base}/${action.id}` : null;
+  const tabDraft = useLearnerTabDraft(action?.submission ? null : draftKey);
+  const answer =
+    editedAnswer && editedAnswer.assignmentId === action?.id ? editedAnswer.text : (tabDraft ?? '');
   const planCompleted = router?.status === 'PLAN_COMPLETED' || action?.planCompleted === true;
   const finalDefinition = current?.plan.steps.at(-1)?.definition;
   const assignmentDefinition = action?.definitionReference;
@@ -301,7 +309,8 @@ export function PersonalLearningPilotCard({
     });
     setRouter(value.result);
     setEvaluationView(null);
-    setAnswer('');
+    setEditedAnswer(null);
+    setDraftFeedback(null);
     setHint(false);
     setHelp(false);
     setPostponed(false);
@@ -361,6 +370,7 @@ export function PersonalLearningPilotCard({
         idempotencyKey: key(`answer_${action.id}`),
       });
       // Saving queues the evaluation. The returned answer ID is enough to start polling.
+      writeTabDraft(draftKey, null);
       showSubmission(action.id, { answerId: saved.id, evaluationStatus: saved.evaluationStatus });
     });
   }
@@ -855,7 +865,10 @@ export function PersonalLearningPilotCard({
           state={state}
           action={action}
           answer={answer}
-          setAnswer={setAnswer}
+          setAnswer={(text) => {
+            setEditedAnswer({ assignmentId: action.id, text });
+            setDraftFeedback(null);
+          }}
           hintVisible={hint}
           setHintVisible={setHint}
           helpVisible={help}
@@ -866,12 +879,23 @@ export function PersonalLearningPilotCard({
           interactionSaving={busy ? 'HINT_VIEWED' : null}
           barrierSaving={false}
           saving={busy}
-          message=""
-          error=""
+          message={
+            draftFeedback === 'saved'
+              ? 'このタブに下書きを保存しました。'
+              : draftFeedback === 'cleared'
+                ? 'このタブの下書きを消去しました。'
+                : ''
+          }
+          error={draftFeedback === 'failed' ? 'このタブに下書きを保存できませんでした。' : ''}
           recordInteraction={interaction}
           adjustMission={async () => {}}
           editGoal={() => {}}
           submitAnswer={submit}
+          saveDraft={() => {
+            const value = answer.trim() ? answer : null;
+            const saved = writeTabDraft(draftKey, value);
+            setDraftFeedback(saved ? (value === null ? 'cleared' : 'saved') : 'failed');
+          }}
         />
       ) : null}
     </>

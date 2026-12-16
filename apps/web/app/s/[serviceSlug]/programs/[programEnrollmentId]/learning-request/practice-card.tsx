@@ -1,33 +1,12 @@
 'use client';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useState } from 'react';
 import type {
   PersonalLearningPractice,
   PersonalLearningPracticeState,
   SavedLearningLessonCandidate,
 } from '@bunshin/application';
 import { LearningInteraction } from './learning-interaction';
-
-// Only the current tab holds edits before the learner explicitly saves.
-const subscribeToNoExternalDrafts = () => () => {};
-const emptyDraft = () => null;
-
-function readTabDraft(key: string | null) {
-  try {
-    return key ? sessionStorage.getItem(key) : null;
-  } catch {
-    return null; // Explicit server-side saving still works in private browser sessions.
-  }
-}
-
-function writeTabDraft(key: string | null, value: string | null) {
-  if (!key) return;
-  try {
-    if (value === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, value);
-  } catch {
-    // Keep the current edit in React when browser storage is unavailable.
-  }
-}
+import { useLearnerTabDraft, writeTabDraft } from '../learner-tab-draft';
 
 export function LearningPracticeCard({
   endpoint,
@@ -77,11 +56,7 @@ export function LearningPracticeCard({
     simpleStart && currentDraft
       ? `manaberu-practice:${currentDraft.assignmentId}:${note?.revision ?? 0}:${latest?.revision ?? 0}`
       : null;
-  const tabDraft = useSyncExternalStore(
-    subscribeToNoExternalDrafts,
-    () => readTabDraft(draftKey),
-    emptyDraft,
-  );
+  const tabDraft = useLearnerTabDraft(draftKey);
   const [editedEvidence, setEvidence] = useState<string | null>(null);
   const evidence = editedEvidence ?? tabDraft ?? (simpleStart ? savedEvidence : '');
   const [noteRetry, setNoteRetry] = useState<{ serialized: string; key: string } | null>(null);
