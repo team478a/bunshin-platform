@@ -237,7 +237,7 @@ test('submits typed evidence and shows scoped review without claiming mastery', 
   expect(submitted).toHaveProperty('idempotencyKey');
 });
 
-test('verified evidence requires review and learner confirmation before the next task starts', async ({
+test('a verified practice can clarify, confirm and start the next task', async ({
   app,
   browser,
   screen,
@@ -253,6 +253,23 @@ test('verified evidence requires review and learner confirmation before the next
       ...lessonCandidate.proposal,
       outcome: '見出しの順番を自分で比べられる',
       practice: ['二つの見出し順を比べて本人が選ぶ'],
+    },
+  };
+  const question = '別の練習用シートは用意できますか？';
+  const clarificationCandidate = {
+    ...nextCandidate,
+    id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    requestRevision: 2,
+    proposal: {
+      status: 'NEEDS_CONTEXT',
+      reason: '練習環境を確認する',
+      questions: [question],
+      outcome: '',
+      explanation: '',
+      example: '',
+      practice: [],
+      evidence: [],
+      criteria: [],
     },
   };
   const verifiedPractice = {
@@ -299,7 +316,7 @@ test('verified evidence requires review and learner confirmation before the next
           current: {
             ...verifiedPractice,
             nextCandidate: {
-              ...nextCandidate,
+              ...(calls.length === 1 ? clarificationCandidate : nextCandidate),
               ...(confirmed ? { confirmedAt: lessonWish.createdAt } : {}),
             },
           },
@@ -309,14 +326,28 @@ test('verified evidence requires review and learner confirmation before the next
   });
   await app.open('/?practice&resume&verified');
   await screen.getByRole('button', '次の実践を提案してもらう').tap();
+  await expect(screen.getByText(question)).toBeVisible();
+  await expect(screen.getByRole('button', 'この次の課題を始める')).toHaveCount(0);
+  const answer = '別シートを用意できます。';
+  await screen.getByRole('textbox', '次の課題への追加質問').fill(answer);
+  await screen.getByRole('button', '回答して次の課題案を作る').tap();
   await expect(screen.getByText('見出しの順番を自分で比べられる')).toBeVisible();
   await expect(screen.getByRole('button', 'この次の課題を始める')).toHaveCount(0);
   await screen.getByRole('button', 'この次の課題案を確認').tap();
   await screen.getByRole('button', 'この次の課題を始める').tap();
   await expect(screen.getByText('二つの見出し順を比べて本人が選ぶ')).toBeVisible();
   await expect(screen.getByText(/現在は実践の保存を停止しています/)).toHaveCount(0);
-  expect(calls.map((call) => call.action)).toEqual(['NEXT_PROPOSAL', 'NEXT_CONFIRM', 'START']);
-  expect(calls[2]).toMatchObject({
+  expect(calls.map((call) => call.action)).toEqual([
+    'NEXT_PROPOSAL',
+    'NEXT_PROPOSAL',
+    'NEXT_CONFIRM',
+    'START',
+  ]);
+  expect(calls[1]).toMatchObject({
+    assignmentId: practiceFixture.assignmentId,
+    clarification: { candidateId: clarificationCandidate.id, answer },
+  });
+  expect(calls[3]).toMatchObject({
     requestId: nextCandidate.requestId,
     requestRevision: nextCandidate.requestRevision,
     candidateId: nextCandidate.id,
