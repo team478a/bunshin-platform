@@ -279,25 +279,30 @@ test('verified evidence requires review and learner confirmation before the next
     const body = JSON.parse(route.request.postData ?? '{}') as Record<string, unknown>;
     calls.push(body);
     const confirmed = body.action === 'NEXT_CONFIRM';
-    const started = body.action === 'START';
+    if (body.action === 'START') {
+      await route.fulfill({
+        json: {
+          data: {
+            ...practiceFixture,
+            assignmentId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+            planRevision: 2,
+            candidate: { ...nextCandidate, confirmedAt: lessonWish.createdAt },
+          },
+        },
+      });
+      return;
+    }
     await route.fulfill({
       json: {
         data: {
           allowed: true,
-          current: started
-            ? {
-                ...practiceFixture,
-                assignmentId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-                planRevision: 2,
-                candidate: { ...nextCandidate, confirmedAt: lessonWish.createdAt },
-              }
-            : {
-                ...verifiedPractice,
-                nextCandidate: {
-                  ...nextCandidate,
-                  ...(confirmed ? { confirmedAt: lessonWish.createdAt } : {}),
-                },
-              },
+          current: {
+            ...verifiedPractice,
+            nextCandidate: {
+              ...nextCandidate,
+              ...(confirmed ? { confirmedAt: lessonWish.createdAt } : {}),
+            },
+          },
         },
       },
     });
@@ -309,6 +314,7 @@ test('verified evidence requires review and learner confirmation before the next
   await screen.getByRole('button', 'この次の課題案を確認').tap();
   await screen.getByRole('button', 'この次の課題を始める').tap();
   await expect(screen.getByText('二つの見出し順を比べて本人が選ぶ')).toBeVisible();
+  await expect(screen.getByText(/現在は実践の保存を停止しています/)).toHaveCount(0);
   expect(calls.map((call) => call.action)).toEqual(['NEXT_PROPOSAL', 'NEXT_CONFIRM', 'START']);
   expect(calls[2]).toMatchObject({
     requestId: nextCandidate.requestId,
