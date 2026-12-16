@@ -219,7 +219,9 @@ describe('service home module boundary', () => {
     expect(pageSource).toContain('readAiTrainingParticipation(serviceSlug, actor.userId)');
     expect(pageSource).toContain("!enrollment.isDynamicLearning && enrollment.state === 'READY'");
     expect(pageSource).toContain('personalLearningPathHref={todayLearningHref}');
-    const path = '/s/manaberu-style/programs/00000000-0000-4000-8000-000000000001';
+    // This service path is generated from runtime data and is not statically discoverable.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+    const path = '/s/manaberu-style/programs/00000000-0000-4000-8000-000000000001' as Route;
     const markup = renderToStaticMarkup(
       createElement(WeeklyActivitySection, {
         activities: [],
