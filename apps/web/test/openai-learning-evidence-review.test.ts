@@ -42,6 +42,7 @@ describe('personal learning evidence review', () => {
     });
     expect(requestBody).toContain('副業支援の今回の課題');
     expect(requestBody).toContain('収入や成果を約束しない');
+    expect(requestBody).not.toContain('提出された記録に見える送受信の順序');
   });
   it('pins the original criteria, evidence kind and submission as data in a bounded request', () => {
     const body = learningEvidenceReviewBody({
@@ -264,4 +265,62 @@ describe('personal learning evidence review', () => {
       observed: choice?.correct ? lesson.criteria : [lesson.criteria[0]],
     });
   });
+
+  it.each([
+    ['ChatGPT 雨の日ならジェスチャーゲームができます。', 'CURRENT_STEP_EVIDENCE'],
+    ['ジェスチャーゲームができます。 二人で遊ぶには？', 'FOLLOW_UP'],
+  ] as const)(
+    'checks a pasted conversation against its actual consecutive text',
+    async (quote, state) => {
+      const lesson = {
+        ...material,
+        criteria: ['質問に続いて同じチャットで追加質問する', '確認問題を試す'],
+        quiz: {
+          question: '同じ話題を続けるには？',
+          criterion: '直前の回答に沿う質問を選ぶ',
+          selectedAnswer: '回答の遊びの進め方を聞く',
+          correct: true,
+        },
+      };
+      const content = [
+        'ユーザー\n道具のいらない遊びは？',
+        'ChatGPT\n雨の日ならジェスチャーゲームができます。',
+        'ユーザー\n二人で遊ぶには？',
+        'ChatGPT\n交代でお題を表現します。',
+      ].join('\n\n');
+      const input = {
+        material: lesson,
+        kind: 'TEXT' as const,
+        content,
+        model: 'gpt-5-mini',
+        maxRequestBytes: 20_000,
+        maxOutputTokens: 400,
+      };
+      const requestBody = learningEvidenceReviewBody(input);
+      const { input: messages } = JSON.parse(requestBody) as { input: { content: string }[] };
+      expect(messages[0]?.content).toContain('提出された記録に見える送受信の順序');
+      expect(messages[0]?.content).toContain('発言本文がない場合は、会話の根拠にしない');
+      const result = await generateLearningEvidenceReview({
+        ...input,
+        apiKey: 'test',
+        modelCapabilities: ['STRUCTURED_OUTPUT'],
+        body: requestBody,
+        fetch: () =>
+          Promise.resolve(
+            response({
+              matched: [
+                { criterionIndex: 0, state: 'SEEN_IN_TEXT', evidence: quote },
+                { criterionIndex: 1, state: 'SEEN_IN_QUIZ', evidence: lesson.quiz.selectedAnswer },
+              ],
+              feedback: '提出文と確認問題の結果をまとめました。',
+              nextAction: '別の遊びで追加質問してみましょう。',
+            }),
+          ),
+      });
+      expect(result.value).toMatchObject({
+        state,
+        observed: state === 'CURRENT_STEP_EVIDENCE' ? lesson.criteria : [lesson.criteria[1]],
+      });
+    },
+  );
 });
