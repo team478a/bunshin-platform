@@ -215,6 +215,30 @@ describe('service home module boundary', () => {
     expect(learning.markup.match(/class="button button--primary/g) ?? []).toHaveLength(1);
   });
 
+  it('offers the ready fixed program from today’s learning when the dynamic path is unavailable', () => {
+    expect(pageSource).toContain('readAiTrainingParticipation(serviceSlug, actor.userId)');
+    expect(pageSource).toContain("!enrollment.isDynamicLearning && enrollment.state === 'READY'");
+    expect(pageSource).toContain('personalLearningPathHref={todayLearningHref}');
+    // This service path is generated from runtime data and is not statically discoverable.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+    const path = '/s/manaberu-style/programs/00000000-0000-4000-8000-000000000001' as Route;
+    const markup = renderToStaticMarkup(
+      createElement(WeeklyActivitySection, {
+        activities: [],
+        bunshinCount: 0,
+        isBusinessDailyService: false,
+        isPersonalLearningService: true,
+        isDynamicLearning: true,
+        isPersonalLearningReady: true,
+        personalLearningPathHref: path,
+        serviceSlug: 'manaberu-style',
+      }),
+    );
+    expect(markup).toContain(`href="${path}"`);
+    expect(markup).toContain('今日の学習を続ける');
+    expect(markup).not.toContain('同意して学習を始める');
+  });
+
   it('keeps Manaberu learning navigation before setup and ignores archived programs', () => {
     expect(pageSource).toContain("status: { not: 'ARCHIVED' }");
     expect(pageSource).toContain(
