@@ -26,6 +26,7 @@ import {
   type LearningConsultationAnswer,
   type PersonalLearningTextOperation,
   type AiCallMeasurement,
+  type PersonalLearningRequestContent,
 } from '@bunshin/application';
 import {
   AI_TRAINING_LEARNING_DEFINITION_FIXTURES,
@@ -637,11 +638,19 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
       };
       return { ...f, requests, wish, repo, input, measurement, qualityFailure };
     }
-    async function lessonFixture() {
+    async function lessonFixture(scenario?: {
+      request: PersonalLearningRequestContent;
+      outcome: string;
+      sample: string;
+    }) {
       const f = await textOperationFixture();
       const request = await f.requests.saveRequest({
         ...f.actor,
-        content: { ...requestContent, deviceType: 'PC', toolDescription: 'AIチャット' },
+        content: scenario?.request ?? {
+          ...requestContent,
+          deviceType: 'PC',
+          toolDescription: 'AIチャット',
+        },
         expectedRevision: 1,
         idempotencyKey: randomUUID(),
       });
@@ -657,12 +666,12 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
         status: 'READY' as const,
         reason: '本人が実践',
         questions: [],
-        outcome: '見出しを直せる',
+        outcome: scenario?.outcome ?? '見出しを直せる',
         explanation: '希望を伝える',
-        example: 'お店の紹介',
-        practice: ['本人がAIへ入力して修正する'],
-        evidence: ['修正前後の見出し'],
-        criteria: ['目的に合う修正を説明する'],
+        example: scenario?.sample ?? 'お店の紹介',
+        practice: [scenario?.outcome ?? '本人がAIへ入力して修正する'],
+        evidence: [scenario?.sample ?? '修正前後の見出し'],
+        criteria: [scenario?.outcome ?? '目的に合う修正を説明する'],
       };
       const input = {
         actor: f.actor,
@@ -1042,8 +1051,9 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
     async function dynamicPracticeFixture(
       seatKind: 'INTERNAL' | 'EXTERNAL' | false = false,
       withInteraction = false,
+      scenario?: Parameters<typeof lessonFixture>[0],
     ) {
-      const f = await lessonFixture();
+      const f = await lessonFixture(scenario);
       const candidate = await f.candidates.save(
         withInteraction
           ? {
@@ -1921,6 +1931,177 @@ export function registerPersonalLearningPersistenceIntegrationCases(client: Pris
           nextAnswer.answer.id,
         ),
       ).resolves.toBeUndefined();
+      const telemetry = new PrismaPersonalLearningAiCallRepository(client);
+      await expect(
+        telemetry.resolve(f.actor, next.assignmentId, nextAnswer.answer.id),
+      ).resolves.toMatchObject({
+        planId: next.planId,
+        planRevision: 2,
+        candidateId: next.candidate.id,
+      });
+      const usageKey = `training-evaluation:${nextAnswer.answer.id}:${randomUUID()}:attempt:1`;
+      await telemetry.record({
+        actor: f.actor,
+        assignmentId: next.assignmentId,
+        answerId: nextAnswer.answer.id,
+        usageKey,
+        measurement: f.measurement,
+        registry: [],
+      });
+      const recorded = await client.programActionEvent.findFirstOrThrow({
+        where: {
+          programEnrollmentId: f.enrollment.id,
+          idempotencyKey: `personal-learning-ai-call:${usageKey}`,
+        },
+      });
+      expect(recorded.metadata).toMatchObject({ planRevision: 2, candidateId: next.candidate.id });
+      await expect(
+        telemetry.resolve(f.actor, first.assignmentId, submitted.answer.id),
+      ).resolves.toMatchObject({ planRevision: 1, candidateId: first.candidate.id });
+    });
+    it.each([
+      {
+        name: 'A - smartphone beginner',
+        aim: 'スマートフォンでChatGPTの基本操作を覚えたい',
+        device: 'SMARTPHONE',
+        experience: 'AIを初めて使う',
+        outcome: '短い質問を入力し返答を確認する',
+        sample: '明日の持ち物を箇条書きで質問した',
+        next: '質問に条件を加え返答を比較する',
+      },
+      {
+        name: 'B - sales',
+        aim: 'AIで営業資料を作成したい',
+        device: 'PC',
+        experience: 'Windowsで提案資料を作る',
+        outcome: '架空顧客の要望から提案の見出しを作る',
+        sample: '要望を3件整理し未確認の納期に印を付けた',
+        next: '提案の各見出しを顧客要望と照合する',
+      },
+      {
+        name: 'C - office',
+        aim: 'AIで日常の事務作業を効率化したい',
+        device: 'PC',
+        experience: 'Windowsで会議案内を作る',
+        outcome: '架空の会議日程から案内を作る',
+        sample: '日程表の時刻と案内文を照合した',
+        next: '別の会議案内で確認項目を再利用する',
+      },
+      {
+        name: 'D - unexpected library learning',
+        aim: '図書館の外国語利用案内を分かりやすくしたい',
+        device: 'PC',
+        experience: '利用案内を作るが翻訳経験は少ない',
+        outcome: '架空の貸出案内を短い外国語に変換する',
+        sample: '原文の貸出日数と翻訳案の日数を照合した',
+        next: '別の利用規則で原文にない条件がないか調べる',
+      },
+    ] as const)('four learner flow: $name', async (profile) => {
+      const f = await dynamicPracticeFixture('EXTERNAL', false, {
+        request: {
+          originalText: profile.aim,
+          deviceType: profile.device,
+          toolDescription: 'ChatGPT',
+          experienceDescription: profile.experience,
+          currentPosition: null,
+        },
+        outcome: profile.outcome,
+        sample: profile.sample,
+      });
+      const first = await f.practice.startPractice(f.start);
+      expect(first.candidate.originalText).toBe(profile.aim);
+      expect(first.environment.deviceType).toBe(profile.device);
+      expect(first.candidate.proposal.outcome).toBe(profile.outcome);
+      const answers = new PrismaTrainingAnswerRepository(client, () => now);
+      const telemetry = new PrismaPersonalLearningAiCallRepository(client);
+      const gate = new PrismaPersonalLearningAssessmentGate(client, () => now);
+      const submit = async (practice: typeof first, content: string) => {
+        const submitted = await answers.submit({
+          workspaceId: f.scope.workspaceId,
+          groupId: f.scope.groupId,
+          actorUserId: f.actor.actorUserId,
+          programEnrollmentId: f.enrollment.id,
+          missionAssignmentId: practice.assignmentId,
+          answer: content,
+          practiceEvidence: {
+            kind: 'TEXT',
+            content,
+            expectedRevision: 0,
+            candidateId: practice.candidate.id,
+            materialVersion: 1,
+          },
+          idempotencyKey: randomUUID(),
+          occurredAt: now,
+        });
+        if (submitted.outcome !== 'SUBMITTED') throw new Error('synthetic evidence not saved');
+        await gate.authorizeAssessment(f.actor, practice.assignmentId, submitted.answer.id);
+        await expect(
+          telemetry.resolve(f.actor, practice.assignmentId, submitted.answer.id),
+        ).resolves.toMatchObject({
+          planRevision: practice.planRevision,
+          candidateId: practice.candidate.id,
+        });
+        await client.trainingMissionAnswer.update({
+          where: { id: submitted.answer.id },
+          data: {
+            evaluationStatus: 'READY',
+            evaluatedAt: now,
+            evaluation: {
+              schemaVersion: 'PERSONAL_LEARNING_EVIDENCE_REVIEW_V1',
+              candidateId: practice.candidate.id,
+              materialVersion: 1,
+              revision: 1,
+              kind: 'TEXT',
+              review: {
+                state: 'CURRENT_STEP_EVIDENCE',
+                observed: [content],
+                notEstablished: ['別場面での再現'],
+                feedback: '模擬評価で提出内容を確認しました。',
+                nextAction: profile.next,
+              },
+            },
+          },
+        });
+        expect((await f.practice.readPractice(f.actor)).current?.submissions.at(-1)).toMatchObject({
+          status: 'READY',
+          review: { state: 'CURRENT_STEP_EVIDENCE' },
+        });
+      };
+      await submit(first, profile.sample);
+      const request = await f.practice.createNextPracticeRequest({
+        actor: f.actor,
+        assignmentId: first.assignmentId,
+        operationId: randomUUID(),
+      });
+      expect(request.originalText).toBe(profile.aim);
+      expect(request.currentPosition).toContain(profile.next);
+      const operation = {
+        ...f.operation,
+        requestId: request.id,
+        expectedRequestRevision: request.revision,
+        operationId: randomUUID(),
+      };
+      const permit = await f.repo.admit(operation);
+      await f.repo.record({ operation, permit, measurement: f.measurement, requestFinished: true });
+      const candidate = await f.candidates.save({
+        ...f.input,
+        request,
+        usageKey: `personal-learning-operation:${permit.operationHash}`,
+        proposal: { ...f.input.proposal, outcome: profile.next, practice: [profile.next] },
+      });
+      const nextInput = {
+        actor: f.actor,
+        requestId: request.id,
+        requestRevision: request.revision,
+        candidateId: candidate.id,
+      };
+      await f.candidates.confirm(nextInput);
+      const next = await f.practice.startPractice({
+        ...nextInput,
+        previousAssignmentId: first.assignmentId,
+      });
+      expect(next).toMatchObject({ planRevision: 2, candidate: { id: candidate.id } });
+      await submit(next, profile.next + 'を実施した模擬結果');
     });
     it('dynamic practice: isolates ownership, old answers, and profile goal overwrite', async () => {
       const f = await dynamicPracticeFixture();

@@ -17,6 +17,11 @@ const f = vi.hoisted(() => ({
   runtime: vi.fn(),
   reserveRuntime: vi.fn(),
   prepareCall: vi.fn(),
+  recordUsage: vi.fn(),
+  body: vi.fn(),
+  admit: vi.fn(),
+  settle: vi.fn(),
+  recordFact: vi.fn(),
 }));
 
 vi.mock('@bunshin/database', () => ({
@@ -44,8 +49,17 @@ vi.mock('../src/observability/personal-learning-ai-call', () => ({
 }));
 vi.mock('../src/providers/openai-learning-evidence-review', () => ({
   generateLearningEvidenceReview: f.evidenceProvider,
-  learningEvidenceReviewBody: vi.fn(),
+  learningEvidenceReviewBody: f.body,
   LEARNING_EVIDENCE_REVIEW_PROMPT_VERSION: 'evidence-v1',
+}));
+vi.mock('../src/services/personal-learning-call-admission', () => ({
+  admitPersonalLearningCall: f.admit,
+}));
+vi.mock('../src/organization-ai-generation-quota', () => ({
+  withOrganizationAiGenerationQuota: ({ generate }: { generate: () => unknown }) => generate(),
+}));
+vi.mock('../src/ai/openai-cost-admission', () => ({
+  recordOpenAiUsageAndSettle: f.recordUsage,
 }));
 
 import { executePersonalLearningEvidenceReview } from '../src/jobs/personal-learning-evidence-review';
@@ -94,6 +108,8 @@ describe('personal learning evidence worker boundaries', () => {
     });
     expect(f.consent).not.toHaveBeenCalled();
     expect(f.evidenceProvider).not.toHaveBeenCalled();
+    expect(f.reserveRuntime).not.toHaveBeenCalled();
+    expect(f.recordUsage).not.toHaveBeenCalled();
   });
 
   it('passes the assigned topic to evidence review and rejects malformed topic data', async () => {
@@ -168,5 +184,38 @@ describe('personal learning evidence worker boundaries', () => {
       'answer',
     );
     expect(f.evidenceProvider).not.toHaveBeenCalled();
+    expect(f.reserveRuntime).not.toHaveBeenCalled();
+    expect(f.recordUsage).not.toHaveBeenCalled();
+
+    f.prepareCall.mockResolvedValue({ record: f.recordFact });
+    f.reserveRuntime.mockResolvedValue({ model: 'changed-model', provider: 'openai' });
+    await expect(executePersonalLearningEvidenceReview(input)).rejects.toMatchObject({
+      code: 'CONFIGURATION_ERROR',
+    });
+    expect(f.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'changed-model' }),
+      expect.objectContaining({ status: 'FAILED', estimatedCostUsdMicros: 0 }),
+    );
+    expect(f.recordFact).not.toHaveBeenCalled();
+
+    f.recordUsage.mockClear();
+    f.reserveRuntime.mockResolvedValue({ model: 'synthetic', provider: 'openai' });
+    f.admit.mockResolvedValue({
+      requestLimits: { maxRequestBytes: 10000, maxOutputTokens: 256 },
+      settle: f.settle,
+    });
+    f.body.mockImplementation(() => {
+      throw new Error('synthetic pre-provider validation failure');
+    });
+    await expect(executePersonalLearningEvidenceReview(input)).rejects.toThrow(
+      'synthetic pre-provider validation failure',
+    );
+    expect(f.settle).toHaveBeenCalledOnce();
+    expect(f.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'synthetic' }),
+      expect.objectContaining({ status: 'FAILED', estimatedCostUsdMicros: 0 }),
+    );
+    expect(f.evidenceProvider).not.toHaveBeenCalled();
+    expect(f.recordFact).not.toHaveBeenCalled();
   });
 });

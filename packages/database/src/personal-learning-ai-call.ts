@@ -107,30 +107,49 @@ export class PrismaPersonalLearningAiCallRepository {
           scope?: Record<string, unknown>;
           candidate?: { id?: string; materialVersion?: number };
           goalId?: string;
+          planId?: string;
+          planRevision?: number;
+          topicId?: string | null;
         };
       };
       const dynamic = snapshot.dynamicPractice;
       const encoded = parseStoredPersonalLearningEvidenceSubmission(answer.answer);
       const candidate = dynamic?.candidate;
-      const plan = await tx.personalLearningPlanRevision.findFirst({
-        where: { ...s, planId: assignment.targetResourceId, revision: 1, status: 'CONFIRMED' },
-        select: { planId: true },
-      });
+      const revision = dynamic?.planRevision;
       if (
         dynamic?.version !== PERSONAL_LEARNING_PRACTICE_VERSION ||
+        dynamic.planId !== assignment.targetResourceId ||
+        (dynamic.topicId ?? null) !== (actor.topicId ?? null) ||
+        typeof revision !== 'number' ||
+        !Number.isSafeInteger(revision) ||
+        revision < 1 ||
+        typeof dynamic.goalId !== 'string' ||
         Object.entries(s).some(([key, value]) => dynamic.scope?.[key] !== value) ||
         !candidate?.id ||
         candidate.materialVersion !== 1 ||
-        !plan ||
         !encoded ||
         encoded.candidateId !== candidate.id ||
         encoded.materialVersion !== 1
       )
         denied();
+      // A completed Provider call may be recorded after the learner starts the next plan.
+      // Execution authorization is checked separately by the assessment gate.
+      const plan = await tx.personalLearningPlanRevision.findFirst({
+        where: {
+          ...s,
+          planId: assignment.targetResourceId,
+          revision,
+          topicId: dynamic.topicId ?? null,
+          programMemberGoalId: dynamic.goalId,
+          status: { in: ['CONFIRMED', 'SUPERSEDED'] },
+        },
+        select: { planId: true },
+      });
+      if (!plan) denied();
       return {
         serviceProgramId: enrollment.serviceProgramId,
         planId: assignment.targetResourceId,
-        planRevision: 1,
+        planRevision: revision,
         candidateId: candidate.id,
         materialVersion: candidate.materialVersion,
       };

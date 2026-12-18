@@ -143,11 +143,6 @@ export function createTrainingAnswerEvaluationJobHandler(): TrainingAnswerEvalua
       }
       const operationKey = `training-evaluation:${answer.id}:${input.jobId}:attempt:${input.attemptCount}`;
       const usageKey = operationKey;
-      const runtime = await reserveOpenAiRuntimeConfiguration(
-        operationKey,
-        undefined,
-        'TRAINING_ASSESSMENT',
-      );
       const pilot = requirePilot
         ? await preparePersonalLearningAiCall(
             {
@@ -164,6 +159,11 @@ export function createTrainingAnswerEvaluationJobHandler(): TrainingAnswerEvalua
             answer.id,
           )
         : null;
+      const runtime = await reserveOpenAiRuntimeConfiguration(
+        operationKey,
+        undefined,
+        'TRAINING_ASSESSMENT',
+      );
       const observed: { measurement: AiCallMeasurement | null } = { measurement: null };
       const started = Date.now();
       let providerAttempted = false;
@@ -342,13 +342,6 @@ export function createTrainingAnswerEvaluationJobHandler(): TrainingAnswerEvalua
           idempotencyKey: usageKey,
         });
       } catch (error) {
-        if (
-          requirePilot &&
-          !providerAttempted &&
-          error instanceof ApplicationError &&
-          ['NOT_FOUND', 'FORBIDDEN', 'CONFLICT', 'VALIDATION_ERROR'].includes(error.code)
-        )
-          throw new TrainingAnswerEvaluationJobError('TRAINING_EVALUATION_SCOPE_REVOKED', false);
         if (providerUsagePending) {
           providerUsagePending = false;
           await recordOpenAiUsageAndSettle(runtime, {
@@ -381,6 +374,13 @@ export function createTrainingAnswerEvaluationJobHandler(): TrainingAnswerEvalua
             idempotencyKey: usageKey,
           });
         }
+        if (
+          requirePilot &&
+          !providerAttempted &&
+          error instanceof ApplicationError &&
+          ['NOT_FOUND', 'FORBIDDEN', 'CONFLICT', 'VALIDATION_ERROR'].includes(error.code)
+        )
+          throw new TrainingAnswerEvaluationJobError('TRAINING_EVALUATION_SCOPE_REVOKED', false);
         if (error instanceof TrainingAnswerEvaluationJobError) throw error;
         if (error instanceof ApplicationError && error.code !== 'AI_PROVIDER_UNAVAILABLE') {
           throw new TrainingAnswerEvaluationJobError(
