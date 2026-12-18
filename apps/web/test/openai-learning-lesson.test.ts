@@ -100,7 +100,13 @@ describe('lesson Provider', () => {
       const payload: unknown = JSON.parse(wireBody);
       const schema = {
         required: expect.arrayContaining(['interaction']),
-        properties: { interaction: { anyOf: expect.any(Array) } },
+        properties: {
+          interaction: { anyOf: expect.any(Array) },
+          questions: { maxItems: 4 },
+          practice: { maxItems: 4 },
+          evidence: { maxItems: 4 },
+          criteria: { maxItems: 4 },
+        },
       };
       if (provider === 'openai') {
         expect(payload).toMatchObject({ text: { format: { schema } } });

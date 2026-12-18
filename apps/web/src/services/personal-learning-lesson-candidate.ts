@@ -108,19 +108,20 @@ export async function prepareLearningLesson(
     actor.scope,
   );
   const toolFeatureContext = await loadPersonalLearningToolFeatureContext(db, actor, request);
-  const body = learningLessonBody(
-    request,
-    policy.model,
-    policy,
-    extendedScope,
-    personaContext,
-    toolFeatureContext,
-    offerPolicy,
-    simpleStart,
-    interactiveOutput,
-    recovery && previousOutcome ? { previousOutcome } : undefined,
-  ); // Validate byte limit before admission.
   const runAttempt = async (attempt: 1 | 2) => {
+    const body = learningLessonBody(
+      request,
+      policy.model,
+      policy,
+      extendedScope,
+      personaContext,
+      toolFeatureContext,
+      offerPolicy,
+      simpleStart,
+      interactiveOutput,
+      recovery && previousOutcome ? { previousOutcome } : undefined,
+      attempt === 2,
+    ); // Validate each attempt's byte limit before admission.
     let providerAdmission: LearningAiRuntimeConfiguration | null = null;
     let usageKey = '';
     let permitId = '';

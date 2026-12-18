@@ -140,14 +140,20 @@ export class GoogleLearningGenerationAdapter implements LearningAiGenerationPort
     const parts = content && Array.isArray(content['parts']) ? content['parts'] : [];
     const text = parts
       .filter(
-        (part): part is Record<string, unknown> => object(part) && typeof part['text'] === 'string',
+        (part): part is Record<string, unknown> =>
+          object(part) && part['thought'] !== true && typeof part['text'] === 'string',
       )
       .map((part) => part['text'] as string)
       .join('');
     const usage = object(raw['usageMetadata']) ? raw['usageMetadata'] : {};
     let value: T | null = null;
+    let parsedOutput = false;
     try {
-      if (response.ok && text) value = validate(JSON.parse(text));
+      if (response.ok && text) {
+        const parsed: unknown = JSON.parse(text);
+        parsedOutput = true;
+        value = validate(parsed);
+      }
     } catch {
       value = null;
     }
@@ -172,7 +178,9 @@ export class GoogleLearningGenerationAdapter implements LearningAiGenerationPort
         : response.status === 429
           ? 'RATE_LIMIT'
           : response.ok
-            ? 'INVALID_RESPONSE'
+            ? parsedOutput
+              ? 'VALIDATION_FAILURE'
+              : 'INVALID_RESPONSE'
             : 'PROVIDER_ERROR',
       validationResult: value ? 'PASSED' : response.ok ? 'FAILED' : 'NOT_RUN',
       fallbackUsed: false,

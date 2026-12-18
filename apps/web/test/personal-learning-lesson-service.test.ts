@@ -364,10 +364,15 @@ describe('lesson generation composition', () => {
     expect(f.settle).toHaveBeenCalledTimes(2);
     expect(f.generate).toHaveBeenCalledTimes(2);
     expect(f.generate).toHaveBeenCalledWith(expect.objectContaining({ interactiveOutput: true }));
+    const [first, second] = f.generate.mock.calls.map(
+      ([input]) => (input as { body: string }).body,
+    );
+    expect(first).not.toContain('前の出力は形式検証を通過しませんでした');
+    expect(second).toContain('前の出力は形式検証を通過しませんでした');
     expect(f.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         usageKey: `personal-learning-operation:${'a'.repeat(64)}`,
-        promptVersion: expect.stringMatching(/-interactive-v2$/),
+        promptVersion: expect.stringMatching(/-interactive-v3$/),
       }),
     );
   });
