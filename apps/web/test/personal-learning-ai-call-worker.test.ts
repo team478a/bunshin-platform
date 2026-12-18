@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => {
     save: vi.fn(),
     usage: vi.fn(),
     prepare: vi.fn(),
+    reserve: vi.fn(),
     record: vi.fn(),
     evaluate: vi.fn(),
     authorize: vi.fn(),
@@ -42,13 +43,7 @@ vi.mock('@bunshin/database', () => {
   };
 });
 vi.mock('../src/ai/runtime-provider-configuration', () => ({
-  reserveOpenAiRuntimeConfiguration: () =>
-    Promise.resolve({
-      apiKey: 'synthetic-key',
-      model: 'unchanged-model',
-      requestCostUsdMicros: 999,
-      admission: { provider: 'OPENAI' },
-    }),
+  reserveOpenAiRuntimeConfiguration: fake.reserve,
 }));
 vi.mock('../src/ai/openai-cost-admission', () => ({
   recordOpenAiUsageAndSettle: (_runtime: unknown, usage: unknown) => {
@@ -114,6 +109,12 @@ describe('Pilot Assessment AI call wiring', () => {
     vi.resetAllMocks();
     vi.stubEnv('PERSONAL_LEARNING_PILOT', 'true');
     fake.error = null;
+    fake.reserve.mockResolvedValue({
+      apiKey: 'synthetic-key',
+      model: 'unchanged-model',
+      requestCostUsdMicros: 999,
+      admission: { provider: 'OPENAI' },
+    });
     fake.authorize.mockResolvedValue(undefined);
     fake.admit.mockResolvedValue({
       requestLimits: { maxRequestBytes: 10000, maxOutputTokens: 100 },
@@ -266,6 +267,7 @@ describe('Pilot Assessment AI call wiring', () => {
     expect(fake.evaluate).not.toHaveBeenCalled();
     expect(fake.record).not.toHaveBeenCalled();
     expect(fake.usage).not.toHaveBeenCalled();
+    expect(fake.reserve).not.toHaveBeenCalled();
   });
   it.each(['Goal cancelled', 'Plan revised', 'Definition withdrawn', 'actor revoked'])(
     'fresh authorization rejects %s before any external call',
@@ -276,7 +278,9 @@ describe('Pilot Assessment AI call wiring', () => {
       );
       expect(fake.evaluate).not.toHaveBeenCalled();
       expect(fake.record).not.toHaveBeenCalled();
-      expect(fake.usage).not.toHaveBeenCalled();
+      expect(fake.usage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: 'FAILED', estimatedCostUsdMicros: 0 }),
+      );
     },
   );
   it('marker removed during quota wait cannot fall back to legacy', async () => {

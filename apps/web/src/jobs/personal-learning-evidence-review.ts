@@ -159,14 +159,6 @@ export async function executePersonalLearningEvidenceReview(input: {
   );
   if (configuredRuntime.model !== admissionPolicy.model)
     throw new ApplicationError('CONFIGURATION_ERROR', 'practice review model mismatch');
-  const runtime = await reserveLearningProviderRuntimeConfiguration(
-    operationKey,
-    provider,
-    'TRAINING_ASSESSMENT',
-    configuredRuntime.requestCostUsdMicros,
-  );
-  if (runtime.model !== admissionPolicy.model)
-    throw new ApplicationError('CONFIGURATION_ERROR', 'practice review model mismatch');
   const actor = {
     actorUserId: input.actorUserId,
     ...(topicId.data ? { topicId: topicId.data } : {}),
@@ -179,12 +171,20 @@ export async function executePersonalLearningEvidenceReview(input: {
     },
   };
   const pilot = await preparePersonalLearningAiCall(actor, answer.missionAssignmentId, answer.id);
+  const runtime = await reserveLearningProviderRuntimeConfiguration(
+    operationKey,
+    provider,
+    'TRAINING_ASSESSMENT',
+    configuredRuntime.requestCostUsdMicros,
+  );
   const observed: { measurement: AiCallMeasurement | null } = { measurement: null };
   let providerAttempted = false;
   let usageRecorded = false;
   let success = false;
   const started = Date.now();
   try {
+    if (runtime.model !== admissionPolicy.model)
+      throw new ApplicationError('CONFIGURATION_ERROR', 'practice review model mismatch');
     const evaluated = await withOrganizationAiGenerationQuota({
       workspaceId: input.workspaceId,
       groupId: input.groupId,
@@ -210,6 +210,15 @@ export async function executePersonalLearningEvidenceReview(input: {
         let requestStarted = false;
         let requestFinished = false;
         try {
+          const body = learningEvidenceReviewBody({
+            material,
+            kind: submission.kind,
+            content: submission.content,
+            model: runtime.model,
+            maxRequestBytes: admission.requestLimits.maxRequestBytes,
+            maxOutputTokens: admission.requestLimits.maxOutputTokens,
+            offerPolicy,
+          });
           providerAttempted = true;
           requestStarted = true;
           const result = await generateLearningEvidenceReview({
@@ -221,15 +230,7 @@ export async function executePersonalLearningEvidenceReview(input: {
             kind: submission.kind,
             content: submission.content,
             offerPolicy,
-            body: learningEvidenceReviewBody({
-              material,
-              kind: submission.kind,
-              content: submission.content,
-              model: runtime.model,
-              maxRequestBytes: admission.requestLimits.maxRequestBytes,
-              maxOutputTokens: admission.requestLimits.maxOutputTokens,
-              offerPolicy,
-            }),
+            body,
           });
           observed.measurement = result.measurement;
           requestFinished = result.requestFinished;
@@ -413,23 +414,24 @@ export async function executePersonalLearningEvidenceReview(input: {
     }
     throw error;
   } finally {
-    await pilot.record(
-      operationKey,
-      observed.measurement ?? {
-        provider: runtime.provider,
-        model: /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(runtime.model)
-          ? runtime.model
-          : 'unknown',
-        inputTokens: null,
-        outputTokens: null,
-        cachedInputTokens: null,
-        latencyMs: Math.max(0, Date.now() - started),
-        success,
-        errorCategory: success ? null : 'UNKNOWN',
-        validationResult: success ? 'PASSED' : 'NOT_RUN',
-        fallbackUsed: false,
-        occurredAt: new Date(started).toISOString(),
-      },
-    );
+    if (providerAttempted)
+      await pilot.record(
+        operationKey,
+        observed.measurement ?? {
+          provider: runtime.provider,
+          model: /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(runtime.model)
+            ? runtime.model
+            : 'unknown',
+          inputTokens: null,
+          outputTokens: null,
+          cachedInputTokens: null,
+          latencyMs: Math.max(0, Date.now() - started),
+          success,
+          errorCategory: success ? null : 'UNKNOWN',
+          validationResult: success ? 'PASSED' : 'NOT_RUN',
+          fallbackUsed: false,
+          occurredAt: new Date(started).toISOString(),
+        },
+      );
   }
 }
