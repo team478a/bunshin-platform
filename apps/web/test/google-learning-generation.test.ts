@@ -98,6 +98,41 @@ describe('Google learning evaluation adapter', () => {
     expect(result.value).toBeNull();
   });
 
+  it('parses only final response text and distinguishes failed validation from invalid JSON', async () => {
+    const response = (text: string) =>
+      Response.json({
+        candidates: [
+          { content: { parts: [{ thought: true, text: 'synthetic thought' }, { text }] } },
+        ],
+        usageMetadata: { promptTokenCount: 24, candidatesTokenCount: 8 },
+      });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(response('{"status":"READY"}'))
+      .mockResolvedValueOnce(response('{"status":"WRONG"}'))
+      .mockResolvedValueOnce(response('{"status":'));
+    const adapter = new GoogleLearningGenerationAdapter(fetcher);
+    const validate = (value: unknown) => {
+      if ((value as { status?: string }).status !== 'READY') throw new Error('invalid status');
+      return value;
+    };
+    const credentials = { apiKey: 'test-key' };
+
+    expect((await adapter.generate(request, validate, credentials)).value).toEqual({
+      status: 'READY',
+    });
+    expect((await adapter.generate(request, validate, credentials)).measurement).toMatchObject({
+      success: false,
+      errorCategory: 'VALIDATION_FAILURE',
+      validationResult: 'FAILED',
+    });
+    expect((await adapter.generate(request, validate, credentials)).measurement).toMatchObject({
+      success: false,
+      errorCategory: 'INVALID_RESPONSE',
+      validationResult: 'FAILED',
+    });
+  });
+
   it('fails closed before network access when the configured capability is absent', async () => {
     const fetcher = vi.fn<typeof fetch>();
     await expect(
